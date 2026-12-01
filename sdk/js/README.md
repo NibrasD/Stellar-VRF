@@ -136,19 +136,15 @@ console.log("Random roll:", roll);
 > callback runs in a separate `deliver()` transaction; contract refusals are
 > `VrfContractError`s with a name and a number.
 
-### `requestWithCallback`
+### Callbacks
 
-```typescript
-const requestId = await client.request(context, {
-  callbackContract: "C...",  // must be the requester itself
-  callbackFn: "on_vrf",      // must be "on_vrf"
-});
-```
-
-The callback contract must be the requester, so this form is for a contract that
-requests for itself; from a contract, call `request_with_callback` directly (see
-[`consumer-example`](https://github.com/NibrasD/Stellar-VRF/tree/main/consumer-example)).
-`fulfill()` runs no consumer code; `on_vrf` is called by `deliver(requestId)`.
+A callback (`on_vrf`) is delivered only to the requester itself, and only when
+the requester is a contract. This SDK requests as an account, so it has no
+callback option: `request(context, { callbackContract })` throws. A contract
+that wants a callback calls `request_with_callback` itself (see
+[`consumer-example`](https://github.com/NibrasD/Stellar-VRF/tree/main/consumer-example));
+`fulfill()` then runs no consumer code and `on_vrf` is called by
+`deliver(requestId)`, which this SDK can send for any request.
 
 ### Utility Functions
 

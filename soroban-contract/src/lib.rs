@@ -66,6 +66,11 @@ const DERIVE_TAG_RANGE_DOMAIN: u8 = 0x03;
 /// round. With quicknet (3 s) and offset 4 the beacon is published 9–12 s after
 /// the request ledger's close time, which leaves room for close-time drift.
 pub const MIN_ROUND_OFFSET: u32 = 4;
+/// Upper bound for the round offset. A request can be neither fulfilled nor
+/// refunded before its bound round, so an offset that is too large (a typo at
+/// deployment) would lock every requester's fee for that long. 200 rounds =
+/// 10 minutes on quicknet.
+pub const MAX_ROUND_OFFSET: u32 = 200;
 /// The fulfillment window: `fulfill()` is accepted only until this many rounds
 /// past the bound round (100 rounds = 5 min on quicknet). After it the request
 /// can only be refunded, and the **requester** may refund.
@@ -86,6 +91,10 @@ pub const MAX_DERIVE_DOMAIN_LEN: u32 = 64;
 /// Minimum timelocks (compile-time floors). Constructor rejects lower values.
 pub const MIN_ROTATION_TIMELOCK_LEDGERS: u32 = 2_880; // ~4 hours
 pub const MIN_ADMIN_TIMELOCK_LEDGERS: u32 = 8_640; // ~12 hours
+/// Upper bound for both timelocks (~30 days). A larger value (for example
+/// seconds passed where ledgers are expected) would make key rotation, fee
+/// changes and admin transfer impossible for the life of the contract.
+pub const MAX_TIMELOCK_LEDGERS: u32 = 518_400;
 
 const CONTRACT_VERSION_INIT: u32 = 2;
 const STORAGE_VERSION_INIT: u32 = 1;
@@ -192,6 +201,10 @@ pub enum Error {
     KeyIsGenerator = 1008,
     KeyNotInSubgroup = 1009,
     OracleKeyEqualsDrandKey = 1010,
+    RoundOffsetAboveMaximum = 1011,
+    TimelockAboveMaximum = 1012,
+    /// The drand genesis time is in the future: rounds could not be computed.
+    InvalidDrandGenesis = 1013,
 
     // ── request() ────────────────────────────────────────────
     CallbackFnNotOnVrf = 1020,
@@ -199,6 +212,8 @@ pub enum Error {
     ContextTooLong = 1022,
     /// The active epoch is revoked: no new requests until a rotation executes.
     EpochNotActive = 1023,
+    /// A callback can only be delivered to a contract, not to an account.
+    CallbackNotContract = 1024,
 
     // ── Request state ────────────────────────────────────────
     RequestNotFound = 1030,
@@ -244,6 +259,8 @@ pub enum Error {
     // ── Derivation ───────────────────────────────────────────
     MaxIsZero = 1090,
     DomainTooLong = 1091,
+    /// Both rejection-sampling candidates were rejected (probability < 2^-128).
+    DerivationFailed = 1092,
 
     // ── Should never happen ──────────────────────────────────
     /// Contract state that must exist is missing.
@@ -315,8 +332,9 @@ impl VRFOracleContract {
     ///
     /// # Enforced invariants
     /// - `admin != oracle_address` (role separation)
-    /// - `round_offset >= MIN_ROUND_OFFSET`
-    /// - timelocks at or above their compile-time floors
+    /// - `MIN_ROUND_OFFSET <= round_offset <= MAX_ROUND_OFFSET`
+    /// - timelocks between their compile-time floors and `MAX_TIMELOCK_LEDGERS`
+    /// - the drand genesis is not in the future
     /// - BLS keys are valid G2 subgroup points, not infinity, not the generator,
     ///   and the oracle key differs from the drand key
     #[allow(clippy::too_many_arguments)]
@@ -344,11 +362,19 @@ impl VRFOracleContract {
         if admin_timelock_ledgers < MIN_ADMIN_TIMELOCK_LEDGERS {
             panic_with_error!(env, Error::TimelockBelowMinimum);
         }
+        if rotation_timelock_ledgers > MAX_TIMELOCK_LEDGERS
+            || admin_timelock_ledgers > MAX_TIMELOCK_LEDGERS
+        {
+            panic_with_error!(env, Error::TimelockAboveMaximum);
+        }
         if drand_period == 0 {
             panic_with_error!(env, Error::InvalidDrandPeriod);
         }
         if round_offset < MIN_ROUND_OFFSET {
             panic_with_error!(env, Error::RoundOffsetBelowMinimum);
+        }
+        if round_offset > MAX_ROUND_OFFSET {
+            panic_with_error!(env, Error::RoundOffsetAboveMaximum);
         }
         if fee_amount < 0 || fee_amount > max_fee_amount {
             panic_with_error!(env, Error::FeeOutOfRange);
@@ -357,6 +383,13 @@ impl VRFOracleContract {
         validate_g2_public_key(&env, &drand_pk);
         if oracle_pk == drand_pk {
             panic_with_error!(env, Error::OracleKeyEqualsDrandKey);
+        }
+        // Before genesis the current round is 0, and every request would be
+        // bound to a round that drand published long ago: its output would be
+        // computable before the request exists. A genesis in the future is
+        // always a configuration error (wrong unit, wrong chain).
+        if drand_genesis_time > env.ledger().timestamp() {
+            panic_with_error!(env, Error::InvalidDrandGenesis);
         }
 
         admin.require_auth();
@@ -417,6 +450,11 @@ impl VRFOracleContract {
         }
         if callback_contract != requester {
             panic_with_error!(env, Error::CallbackNotRequester);
+        }
+        // `deliver` calls `on_vrf` on this address. An account has no code, so
+        // the callback could never be delivered and would stay pending forever.
+        if !is_contract_address(&env, &callback_contract) {
+            panic_with_error!(env, Error::CallbackNotContract);
         }
         request_internal(&env, context, requester, true)
     }
@@ -774,8 +812,10 @@ impl VRFOracleContract {
     /// Revoke an epoch permanently (no timelock: this only removes power).
     /// Unfulfilled requests of that epoch can then be refunded at once with
     /// [`Self::emergency_refund`]. Revoking the active epoch stops new requests
-    /// until a rotation executes. A pending rotation whose source is the revoked
-    /// epoch is cancelled.
+    /// until a rotation executes. A pending rotation is left in place: it was
+    /// authorized by the admin and by the new operator, does not depend on the
+    /// revoked key, and is the fastest way back to service. Cancel it with
+    /// [`Self::cancel_key_rotation`] if the new keys are suspect too.
     pub fn revoke_epoch(env: Env, admin: Address, epoch_id: u32) {
         require_admin(&env, &admin);
 
@@ -789,22 +829,6 @@ impl VRFOracleContract {
             .set(&DataKey::Epoch(epoch_id), &epoch);
         bump_persistent(&env, &DataKey::Epoch(epoch_id));
 
-        let pending: Option<PendingRotation> = env
-            .storage()
-            .instance()
-            .get(&DataKey::PendingRot)
-            .unwrap_or(None);
-        if let Some(p) = pending {
-            if p.source_epoch_id == epoch_id {
-                env.storage()
-                    .instance()
-                    .set::<DataKey, Option<PendingRotation>>(&DataKey::PendingRot, &None);
-                env.events().publish(
-                    (Symbol::new(&env, "cancel_rot"),),
-                    (p.new_epoch_id, Symbol::new(&env, "src_revoked")),
-                );
-            }
-        }
         bump_instance(&env);
 
         env.events()
@@ -1179,6 +1203,7 @@ impl VRFOracleContract {
         input.append(&u64_be_bytes(&env, max));
         input.append(&Bytes::from_slice(&env, &beta.to_array()));
         reduce_uniform(&env.crypto().sha256(&input).to_array(), max)
+            .unwrap_or_else(|| panic_with_error!(env, Error::DerivationFailed))
     }
 
     /// Like `derive_random_in_range` plus a domain separator. The domain MUST be
@@ -1201,6 +1226,7 @@ impl VRFOracleContract {
         input.append(&u64_be_bytes(&env, max));
         input.append(&Bytes::from_slice(&env, &beta.to_array()));
         reduce_uniform(&env.crypto().sha256(&input).to_array(), max)
+            .unwrap_or_else(|| panic_with_error!(env, Error::DerivationFailed))
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -1365,6 +1391,18 @@ fn transfer_fee(env: &Env, from: &Address, to: &Address, fee_amount: i128) {
     env.invoke_contract::<Val>(&fee_token, &Symbol::new(env, "transfer"), args);
 }
 
+/// Whether `address` is a contract (C…) rather than an account (G…), read from
+/// its XDR: `ScVal::Address` tag (4 bytes), then the `ScAddress` discriminant
+/// (4 bytes, big-endian: 0 = account, 1 = contract).
+fn is_contract_address(env: &Env, address: &Address) -> bool {
+    let xdr = address.clone().to_xdr(env);
+    xdr.len() >= 8
+        && xdr.get(4) == Some(0)
+        && xdr.get(5) == Some(0)
+        && xdr.get(6) == Some(0)
+        && xdr.get(7) == Some(1)
+}
+
 fn remove_if_exists(env: &Env, key: &DataKey) {
     if env.storage().persistent().has(key) {
         env.storage().persistent().remove(key);
@@ -1477,8 +1515,9 @@ fn derive_prefix(env: &Env, tag: u8, request_id: u64) -> Bytes {
 }
 
 /// Exact-uniform reduction of a 32-byte hash into `[0, max)` by rejection
-/// sampling over its two 128-bit halves. Requires `max >= 2`.
-pub(crate) fn reduce_uniform(hash: &[u8; 32], max: u64) -> u64 {
+/// sampling over its two 128-bit halves. Requires `max >= 2`. `None` if both
+/// halves are rejected (probability below 2^-128).
+pub(crate) fn reduce_uniform(hash: &[u8; 32], max: u64) -> Option<u64> {
     let max128 = max as u128;
     let rem = (u128::MAX - max128 + 1) % max128;
     let mut c = [0u8; 16];
@@ -1486,10 +1525,10 @@ pub(crate) fn reduce_uniform(hash: &[u8; 32], max: u64) -> u64 {
         c.copy_from_slice(&hash[half * 16..half * 16 + 16]);
         let candidate = u128::from_be_bytes(c);
         if rem == 0 || candidate <= u128::MAX - rem {
-            return (candidate % max128) as u64;
+            return Some((candidate % max128) as u64);
         }
     }
-    panic!("range derivation failed: both candidates rejected");
+    None
 }
 
 /// `alpha = sha256(ALPHA_DOMAIN ‖ xdr(ScVal::Address(this contract)) ‖
