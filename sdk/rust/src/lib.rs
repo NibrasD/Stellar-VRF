@@ -121,6 +121,97 @@ pub enum VrfError {
     NotFulfilled(u64),
     #[error("Simulation failed: {0}")]
     SimulationFailed(String),
+    /// The contract refused the call with `Error(Contract, #code)`. `name` is
+    /// the error's name in the VRF contract, or `None` when the number is not
+    /// one of its errors (it then comes from a contract the VRF contract
+    /// called). See [`CONTRACT_ERRORS`].
+    #[error("Contract error #{code}{}: {message}", name.map(|n| format!(" ({n})")).unwrap_or_default())]
+    Contract {
+        code: u32,
+        name: Option<&'static str>,
+        message: String,
+    },
+}
+
+/// The VRF contract's typed errors: `(code, name, explanation)`. On-chain a
+/// refused call shows as `Error(Contract, #code)`. The numbers are the `Error`
+/// enum of the contract, which is immutable.
+pub const CONTRACT_ERRORS: &[(u32, &str, &str)] = &[
+    (1001, "NotAdmin", "The caller is not the contract admin."),
+    (1002, "AdminIsOperator", "The admin and the oracle operator must be different addresses."),
+    (1003, "TimelockBelowMinimum", "A timelock is below the contract's minimum."),
+    (1004, "InvalidDrandPeriod", "The drand period must be greater than zero."),
+    (1005, "RoundOffsetBelowMinimum", "The round offset is below the contract's minimum."),
+    (1006, "FeeOutOfRange", "The fee is negative or above the maximum fixed at deployment."),
+    (1007, "KeyIsInfinity", "A BLS public key is the point at infinity."),
+    (1008, "KeyIsGenerator", "A BLS public key is the G2 generator."),
+    (1009, "KeyNotInSubgroup", "A BLS public key is not in the G2 subgroup."),
+    (1010, "OracleKeyEqualsDrandKey", "The oracle key must differ from the drand key."),
+    (1020, "CallbackFnNotOnVrf", "The callback function must be 'on_vrf'."),
+    (1021, "CallbackNotRequester", "The callback contract must be the requester."),
+    (1022, "ContextTooLong", "The context is longer than 1024 bytes."),
+    (1023, "EpochNotActive", "The oracle's active key epoch is revoked; new requests are refused until a key rotation executes."),
+    (1030, "RequestNotFound", "No request with this id exists."),
+    (1031, "AlreadyFulfilled", "The request is already fulfilled."),
+    (1032, "AlreadyRefunded", "The request was refunded."),
+    (1033, "NotFulfilled", "The request is not fulfilled yet."),
+    (1040, "EpochRevoked", "The request's key epoch is revoked; the request can only be refunded (emergency_refund)."),
+    (1041, "RoundMismatch", "The proof is for a different drand round than the one bound to the request."),
+    (1042, "FulfillmentWindowClosed", "The fulfillment deadline has passed; the request can only be refunded."),
+    (1043, "DrandSignatureInvalid", "The drand signature does not verify."),
+    (1044, "AlphaMismatch", "The proof's alpha does not match the request."),
+    (1045, "VrfProofInvalid", "The VRF proof does not verify against the request's oracle key."),
+    (1046, "BetaMismatch", "The proof's beta does not match its gamma."),
+    (1050, "NoPendingCallback", "The request has no callback waiting for delivery (none was registered, or it was already delivered)."),
+    (1051, "ProofNotFound", "The proof is no longer stored (cleanup_proof was called). get_beta still works."),
+    (1052, "CallbackNotDelivered", "The callback has not been delivered yet."),
+    (1053, "NotRequesterOrOperator", "Only the requester or the request's oracle operator may do this."),
+    (1060, "TimeoutNotReached", "The request is still inside its fulfillment window and cannot be refunded yet."),
+    (1061, "EpochNotRevoked", "emergency_refund is only for requests of a revoked key epoch; use timeout_refund."),
+    (1070, "RotationPending", "A key rotation is already pending."),
+    (1071, "NoPendingRotation", "No key rotation is pending."),
+    (1072, "TimelockNotElapsed", "The timelock has not elapsed yet."),
+    (1073, "PopInvalid", "The BLS proof of possession does not verify."),
+    (1074, "EpochNotFound", "No key epoch with this id exists."),
+    (1075, "EpochAlreadyRevoked", "The key epoch is already revoked."),
+    (1076, "AdminTransferPending", "An admin transfer is already pending."),
+    (1077, "NoPendingAdminTransfer", "No admin transfer is pending."),
+    (1078, "FeeChangePending", "A fee change is already pending."),
+    (1079, "NoPendingFeeChange", "No fee change is pending."),
+    (1090, "MaxIsZero", "max must be greater than zero."),
+    (1091, "DomainTooLong", "The derivation domain is longer than 64 bytes."),
+    (1100, "InternalState", "Contract state that must exist is missing (possibly archived; restore it and retry)."),
+    (1101, "Overflow", "A counter overflowed."),
+];
+
+/// The code of the first `Error(Contract, #N)` in a simulation error text.
+pub fn contract_error_code(text: &str) -> Option<u32> {
+    let rest = &text[text.find("Error(Contract, #")? + "Error(Contract, #".len()..];
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if !rest[digits.len()..].starts_with(')') {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// Turn a simulation error text into [`VrfError::Contract`] when it carries a
+/// contract error number, else [`VrfError::SimulationFailed`].
+pub fn simulation_error(text: String) -> VrfError {
+    match contract_error_code(&text) {
+        None => VrfError::SimulationFailed(text),
+        Some(code) => match CONTRACT_ERRORS.iter().find(|(c, _, _)| *c == code) {
+            Some((_, name, message)) => VrfError::Contract {
+                code,
+                name: Some(name),
+                message: (*message).to_string(),
+            },
+            None => VrfError::Contract {
+                code,
+                name: None,
+                message: "not one of the VRF contract's errors; it comes from a contract the VRF contract called".to_string(),
+            },
+        },
+    }
 }
 
 // ── JSON-RPC types ───────────────────────────────────────────────────────────
@@ -736,7 +827,7 @@ impl VrfClient {
         let sim: SimulateResult = serde_json::from_value(resp)?;
 
         if let Some(err) = sim.error {
-            return Err(VrfError::SimulationFailed(err));
+            return Err(simulation_error(err));
         }
 
         if let Some(results) = sim.results {
@@ -1208,6 +1299,54 @@ mod tests {
             *x = i as u8;
         }
         b
+    }
+
+    #[test]
+    fn test_contract_errors_match_the_contract_source() {
+        let src = include_str!("../../../soroban-contract/src/lib.rs");
+        let start = src.find("pub enum Error {").unwrap();
+        let body = &src[start..start + src[start..].find("}\n").unwrap()];
+        let mut from_rust: Vec<(u32, String)> = Vec::new();
+        for line in body.lines() {
+            let line = line.trim();
+            if let Some((name, rest)) = line.split_once(" = ") {
+                if let Ok(code) = rest.trim_end_matches(',').parse::<u32>() {
+                    from_rust.push((code, name.to_string()));
+                }
+            }
+        }
+        assert!(from_rust.len() >= 45);
+        let table: Vec<(u32, String)> = CONTRACT_ERRORS
+            .iter()
+            .map(|(c, n, _)| (*c, n.to_string()))
+            .collect();
+        assert_eq!(table, from_rust);
+    }
+
+    #[test]
+    fn test_contract_error_decoding() {
+        assert_eq!(
+            contract_error_code("HostError: Error(Contract, #1060)\n\nEvent log"),
+            Some(1060)
+        );
+        assert_eq!(
+            contract_error_code("HostError: Error(WasmVm, InvalidAction)"),
+            None
+        );
+        match simulation_error("HostError: Error(Contract, #1033)".into()) {
+            VrfError::Contract { code, name, .. } => {
+                assert_eq!((code, name), (1033, Some("NotFulfilled")));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        match simulation_error("HostError: Error(Contract, #10)".into()) {
+            VrfError::Contract { code, name, .. } => assert_eq!((code, name), (10, None)),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(matches!(
+            simulation_error("connection reset".into()),
+            VrfError::SimulationFailed(_)
+        ));
     }
 
     #[test]

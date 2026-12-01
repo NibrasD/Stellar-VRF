@@ -267,11 +267,11 @@ describe("submitFulfillment resource guard + terminal errors", () => {
     expect(server.sendTransaction).toHaveBeenCalledTimes(1);
   });
 
-  it("a simulation panic like 'already fulfilled' is terminal and settled", async () => {
+  it("a simulation refused with AlreadyFulfilled (#1031) is terminal and settled", async () => {
     const server = mockServer("1500000", 58_000_000);
     const { rpc } = await import("@stellar/stellar-sdk");
     const spy = vi.spyOn(rpc.Api, "isSimulationError").mockReturnValue(true);
-    server.simulateTransaction = vi.fn(async () => ({ error: "HostError: \"already fulfilled\"" }));
+    server.simulateTransaction = vi.fn(async () => ({ error: "HostError: Error(Contract, #1031)" }));
     const err = await submitFulfillment(server, 1n, PROOF, SIGNER).catch((e) => e);
     spy.mockRestore();
     expect(err).toBeInstanceOf(FulfillTerminalError);

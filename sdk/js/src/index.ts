@@ -162,6 +162,41 @@ export class VrfClient {
     return res.txHash;
   }
 
+  /**
+   * Immediate refund of an unfulfilled request whose key epoch was revoked.
+   * Anyone may call; the fee goes back to the requester.
+   */
+  async emergencyRefund(requestId: bigint): Promise<string> {
+    const res = await this.submitTx("emergency_refund", [nativeToScVal(requestId, { type: "u64" })]);
+    return res.txHash;
+  }
+
+  /**
+   * The fee a new request pays: the token contract and the amount in its
+   * smallest unit (stroops for native XLM). The admin can change the amount,
+   * never above `getMaxFee()`, and only after a timelock (`pendingFeeChange()`
+   * shows a change that is on its way). A request always pays out, or gets
+   * back, exactly the amount it escrowed.
+   */
+  async getFee(): Promise<{ token: string; amount: bigint }> {
+    const r = (await this.simulate("fee", [])) as [string, bigint | number | string];
+    return { token: String(r[0]), amount: BigInt(r[1]) };
+  }
+
+  /** The largest fee the admin can ever set (fixed at deployment). */
+  async getMaxFee(): Promise<bigint> {
+    return BigInt((await this.simulate("max_fee", [])) as bigint | number | string);
+  }
+
+  /** A fee change that was proposed and not yet executed, if any. */
+  async pendingFeeChange(): Promise<{ newFeeAmount: bigint; executeAfterLedger: number } | null> {
+    const r = (await this.simulate("pending_fee_change", [])) as
+      | { new_fee_amount: bigint | number | string; execute_after_ledger: number }
+      | null
+      | undefined;
+    return r ? { newFeeAmount: BigInt(r.new_fee_amount), executeAfterLedger: Number(r.execute_after_ledger) } : null;
+  }
+
   /** Key epoch the request is bound to (V2). */
   async getRequestEpoch(requestId: bigint): Promise<number> {
     const r = await this.simulate("request_epoch", [nativeToScVal(requestId, { type: "u64" })]);
@@ -205,8 +240,10 @@ export class VrfClient {
         nativeToScVal(requestId, { type: "u64" }),
       ]);
       return this.parseProofFromNative(requestId, raw);
-    } catch {
-      return null;
+    } catch (e) {
+      // Only "the proof is not stored" means null. Network and other errors propagate.
+      if (e instanceof VrfContractError && e.errorName === "ProofNotFound") return null;
+      throw e;
     }
   }
 
@@ -297,7 +334,8 @@ export class VrfClient {
             drandRound: 0n,
             drandSignature: new Uint8Array(96),
           };
-        } catch {
+        } catch (e) {
+          if (!(e instanceof VrfContractError)) throw e; // network error: not "expired"
           // beta is gone too (Soroban TTL expired); report as not-found.
           throw new Error(
             `VRF request ${requestId} was fulfilled but all storage entries have expired. ` +
@@ -385,7 +423,7 @@ export class VrfClient {
 
     const sim = await this.server.simulateTransaction(tx);
     if (rpc.Api.isSimulationError(sim)) {
-      throw new Error(`${fnName} simulation error: ${JSON.stringify(sim.error)}`);
+      throw toContractError(fnName, typeof sim.error === "string" ? sim.error : JSON.stringify(sim.error));
     }
     const retval = (sim as rpc.Api.SimulateTransactionSuccessResponse).result?.retval;
     if (!retval) return null;
@@ -412,7 +450,7 @@ export class VrfClient {
 
     const sim = await this.server.simulateTransaction(tx);
     if (rpc.Api.isSimulationError(sim)) {
-      throw new Error(`${fnName} simulation error: ${JSON.stringify(sim.error)}`);
+      throw toContractError(fnName, typeof sim.error === "string" ? sim.error : JSON.stringify(sim.error));
     }
 
     const prepared = rpc.assembleTransaction(tx, sim).build();
@@ -471,6 +509,105 @@ function toUint8Array(v: unknown): Uint8Array {
 }
 
 // ── Offline derivation (byte-for-byte identical to the contract) ─────────────
+
+// ─── Contract errors ───────────────────────────────────────────────────────
+
+/**
+ * The VRF contract's typed errors. On-chain a refused call shows as
+ * `Error(Contract, #N)`; this table gives N a name and an explanation. The
+ * numbers are the `Error` enum of the contract, which is immutable.
+ */
+export const VRF_CONTRACT_ERRORS: Readonly<Record<number, { name: string; message: string }>> = {
+  1001: { name: "NotAdmin", message: "The caller is not the contract admin." },
+  1002: { name: "AdminIsOperator", message: "The admin and the oracle operator must be different addresses." },
+  1003: { name: "TimelockBelowMinimum", message: "A timelock is below the contract's minimum." },
+  1004: { name: "InvalidDrandPeriod", message: "The drand period must be greater than zero." },
+  1005: { name: "RoundOffsetBelowMinimum", message: "The round offset is below the contract's minimum." },
+  1006: { name: "FeeOutOfRange", message: "The fee is negative or above the maximum fixed at deployment." },
+  1007: { name: "KeyIsInfinity", message: "A BLS public key is the point at infinity." },
+  1008: { name: "KeyIsGenerator", message: "A BLS public key is the G2 generator." },
+  1009: { name: "KeyNotInSubgroup", message: "A BLS public key is not in the G2 subgroup." },
+  1010: { name: "OracleKeyEqualsDrandKey", message: "The oracle key must differ from the drand key." },
+  1020: { name: "CallbackFnNotOnVrf", message: "The callback function must be 'on_vrf'." },
+  1021: { name: "CallbackNotRequester", message: "The callback contract must be the requester." },
+  1022: { name: "ContextTooLong", message: "The context is longer than 1024 bytes." },
+  1023: { name: "EpochNotActive", message: "The oracle's active key epoch is revoked; new requests are refused until a key rotation executes." },
+  1030: { name: "RequestNotFound", message: "No request with this id exists." },
+  1031: { name: "AlreadyFulfilled", message: "The request is already fulfilled." },
+  1032: { name: "AlreadyRefunded", message: "The request was refunded." },
+  1033: { name: "NotFulfilled", message: "The request is not fulfilled yet." },
+  1040: { name: "EpochRevoked", message: "The request's key epoch is revoked; the request can only be refunded (emergency_refund)." },
+  1041: { name: "RoundMismatch", message: "The proof is for a different drand round than the one bound to the request." },
+  1042: { name: "FulfillmentWindowClosed", message: "The fulfillment deadline has passed; the request can only be refunded." },
+  1043: { name: "DrandSignatureInvalid", message: "The drand signature does not verify." },
+  1044: { name: "AlphaMismatch", message: "The proof's alpha does not match the request." },
+  1045: { name: "VrfProofInvalid", message: "The VRF proof does not verify against the request's oracle key." },
+  1046: { name: "BetaMismatch", message: "The proof's beta does not match its gamma." },
+  1050: { name: "NoPendingCallback", message: "The request has no callback waiting for delivery (none was registered, or it was already delivered)." },
+  1051: { name: "ProofNotFound", message: "The proof is no longer stored (cleanup_proof was called). get_beta still works." },
+  1052: { name: "CallbackNotDelivered", message: "The callback has not been delivered yet." },
+  1053: { name: "NotRequesterOrOperator", message: "Only the requester or the request's oracle operator may do this." },
+  1060: { name: "TimeoutNotReached", message: "The request is still inside its fulfillment window and cannot be refunded yet." },
+  1061: { name: "EpochNotRevoked", message: "emergency_refund is only for requests of a revoked key epoch; use timeout_refund." },
+  1070: { name: "RotationPending", message: "A key rotation is already pending." },
+  1071: { name: "NoPendingRotation", message: "No key rotation is pending." },
+  1072: { name: "TimelockNotElapsed", message: "The timelock has not elapsed yet." },
+  1073: { name: "PopInvalid", message: "The BLS proof of possession does not verify." },
+  1074: { name: "EpochNotFound", message: "No key epoch with this id exists." },
+  1075: { name: "EpochAlreadyRevoked", message: "The key epoch is already revoked." },
+  1076: { name: "AdminTransferPending", message: "An admin transfer is already pending." },
+  1077: { name: "NoPendingAdminTransfer", message: "No admin transfer is pending." },
+  1078: { name: "FeeChangePending", message: "A fee change is already pending." },
+  1079: { name: "NoPendingFeeChange", message: "No fee change is pending." },
+  1090: { name: "MaxIsZero", message: "max must be greater than zero." },
+  1091: { name: "DomainTooLong", message: "The derivation domain is longer than 64 bytes." },
+  1100: { name: "InternalState", message: "Contract state that must exist is missing (possibly archived; restore it and retry)." },
+  1101: { name: "Overflow", message: "A counter overflowed." },
+};
+
+/** A call the VRF contract (or a contract it called) refused. */
+export class VrfContractError extends Error {
+  constructor(
+    /** The contract function that was called. */
+    readonly fn: string,
+    /** N of `Error(Contract, #N)`. */
+    readonly code: number,
+    /** The error's name in the VRF contract, or `null` if the number is not one of its errors. */
+    readonly errorName: string | null,
+    message: string
+  ) {
+    super(message);
+    this.name = "VrfContractError";
+  }
+}
+
+/** N of the first `Error(Contract, #N)` in a simulation error or result text, else `null`. */
+export function contractErrorCode(text: string): number | null {
+  const m = /Error\(Contract, #(\d+)\)/.exec(text);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * Turn a failure text into a `VrfContractError` when it carries a contract
+ * error number, else a plain `Error`. A number outside the VRF contract's own
+ * range comes from a contract it called: the fee token (for example an
+ * insufficient balance during `request`) or the consumer's `on_vrf` (during
+ * `deliver`).
+ */
+export function toContractError(fn: string, text: string): Error {
+  const code = contractErrorCode(text);
+  if (code === null) return new Error(`${fn} failed: ${text}`);
+  const known = VRF_CONTRACT_ERRORS[code];
+  return known
+    ? new VrfContractError(fn, code, known.name, `${fn}: ${known.name} (#${code}). ${known.message}`)
+    : new VrfContractError(
+        fn,
+        code,
+        null,
+        `${fn}: contract error #${code}, not one of the VRF contract's errors. It comes from a contract ` +
+          `the VRF contract called (the fee token, or the consumer's on_vrf).`
+      );
+}
 
 /** Domain prefix of every contract derivation (`DERIVE_DOMAIN`). */
 export const DERIVE_DOMAIN = "VREP_DERIVE_V2";

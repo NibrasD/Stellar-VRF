@@ -8,9 +8,9 @@
  * Pipe a non-zero exit into your alerting (mail, pager, chat webhook).
  *
  * What it reports:
- *   - GOVERNANCE: a pending key rotation or admin transfer. The timelocks only
- *     protect users if someone notices these. Expected ones: acknowledge with
- *     MONITOR_EXPECT=rotation,admin (comma-separated). (The contract code is
+ *   - GOVERNANCE: a pending key rotation, fee change or admin transfer. The
+ *     timelocks only protect users if someone notices these. Expected ones:
+ *     acknowledge with MONITOR_EXPECT=rotation,fee,admin (comma-separated). (The contract code is
  *     immutable: there is no upgrade to watch.)
  *   - the active key epoch is not Active (revoked: no new requests);
  *   - the admin account is not a multisig with a disabled master key;
@@ -42,6 +42,7 @@ export function evaluate(state, opts) {
     (opts.expect.has(key) ? info : alerts).push(line);
   };
   pend("KEY ROTATION", "rotation", state.pendingRotation, (p) => `epoch ${p.new_epoch_id}, operator ${p.new_epoch.oracle_address}`);
+  pend("FEE CHANGE", "fee", state.pendingFeeChange, (p) => `to ${p.new_fee_amount} stroops (now ${state.feeStroops})`);
   pend("ADMIN TRANSFER", "admin", state.pendingAdminTransfer, (p) => `to ${p.new_admin}`);
   if (state.activeEpochStatus !== "Active") alerts.push(`active epoch ${state.activeEpochId} is ${state.activeEpochStatus}: new requests are refused`);
   for (const p of state.adminProblems) alerts.push(`admin ${state.admin}: ${p}`);
@@ -90,6 +91,8 @@ async function readState(server) {
     activeEpochStatus: status,
     pendingRotation: inst.PendingRot ?? null,
     pendingAdminTransfer: inst.PendingAdminXfer ?? null,
+    pendingFeeChange: inst.PendingFee ?? null,
+    feeStroops: inst.FeeAmount,
     adminProblems,
     ttlDays: {
       instance: (instRes.entries[0].liveUntilLedgerSeq - ledger) / LEDGERS_PER_DAY,

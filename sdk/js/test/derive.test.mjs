@@ -12,7 +12,41 @@ import {
   reduceUniform,
   MAX_DERIVE_DOMAIN_LEN,
   checkRpcUrl,
+  VRF_CONTRACT_ERRORS,
+  VrfContractError,
+  contractErrorCode,
+  toContractError,
 } from "../dist/index.js";
+import { readFileSync } from "node:fs";
+
+test("contract errors: the SDK table equals the contract's Error enum", () => {
+  const src = readFileSync(new URL("../../../soroban-contract/src/lib.rs", import.meta.url), "utf8");
+  const body = src.slice(src.indexOf("pub enum Error {"), src.indexOf("}\n", src.indexOf("pub enum Error {")));
+  const fromRust = [...body.matchAll(/^\s+(\w+) = (\d+),/gm)].map((m) => [Number(m[2]), m[1]]);
+  assert.ok(fromRust.length >= 45);
+  assert.deepEqual(
+    Object.entries(VRF_CONTRACT_ERRORS).map(([c, e]) => [Number(c), e.name]).sort((a, b) => a[0] - b[0]),
+    fromRust.sort((a, b) => a[0] - b[0])
+  );
+  for (const e of Object.values(VRF_CONTRACT_ERRORS)) assert.ok(e.message.length > 10);
+});
+
+test("contract errors: decoding", () => {
+  assert.equal(contractErrorCode("HostError: Error(Contract, #1060)\n\nEvent log ..."), 1060);
+  assert.equal(contractErrorCode("HostError: Error(WasmVm, InvalidAction)"), null);
+  const e = toContractError("timeout_refund", "HostError: Error(Contract, #1060)");
+  assert.ok(e instanceof VrfContractError);
+  assert.equal(e.code, 1060);
+  assert.equal(e.errorName, "TimeoutNotReached");
+  assert.match(e.message, /still inside its fulfillment window/);
+  // A number that is not the VRF contract's (here: the fee token) is not given a VRF name.
+  const t = toContractError("request", "HostError: Error(Contract, #10)");
+  assert.ok(t instanceof VrfContractError);
+  assert.equal(t.errorName, null);
+  assert.match(t.message, /fee token/);
+  // No contract error at all: a plain Error.
+  assert.ok(!(toContractError("request", "ECONNRESET") instanceof VrfContractError));
+});
 
 test("rpcUrl: HTTPS required; http only to loopback or with explicit allowHttp", () => {
   assert.equal(checkRpcUrl("https://mainnet.sorobanrpc.com"), false);

@@ -29,6 +29,7 @@ fuzz_target!(|data: &[u8]| {
             &0i128,
             &2_880u32,
             &8_640u32,
+            &20_000_000i128,
         ),
     );
     let client = VRFOracleContractClient::new(&env, &contract_id);
