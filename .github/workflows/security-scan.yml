@@ -4,7 +4,7 @@ name: Security scan
 #   - Scout (CoinFabrik): static analysis with detectors written for Soroban.
 #   - cargo-audit (RustSec): known vulnerabilities in the Rust dependencies.
 # The reports are shown in the run summary and uploaded as an artifact.
-# Both contracts are clean in Scout, so any Scout finding fails the run, and
+# Any critical, medium or minor Scout finding fails the run, and
 # so does any RustSec vulnerability that is not listed, with its reason, in
 # the crate's .cargo/audit.toml.
 
@@ -51,7 +51,10 @@ jobs:
           echo "scout exit code: ${PIPESTATUS[0]}"
           test -s "$RUNNER_TEMP/scout-vrf-contract.md" || { echo "::error::Scout produced no report for the VRF contract"; exit 1; }
           # The summary row reads: | crate | Analyzed | critical | medium | minor | enhancement |
-          grep -Eq '\| *Analyzed *\| *0 *\| *0 *\| *0 *\| *0 *\|' "$RUNNER_TEMP/scout-vrf-contract.md" \
+          # Critical, medium and minor must be 0. Enhancements are reported, not
+          # enforced: the only one is "use the latest soroban-sdk", and the SDK
+          # version is pinned on purpose (see docs/SECURITY_REVIEW_V2.md).
+          grep -Eq '\| *Analyzed *\| *0 *\| *0 *\| *0 *\| *[0-9]+ *\|' "$RUNNER_TEMP/scout-vrf-contract.md" \
             || { echo "::error::Scout reported findings for the VRF contract (see the report)"; exit 1; }
       - name: Run Scout on the consumer example
         working-directory: consumer-example
@@ -61,7 +64,10 @@ jobs:
           echo "scout exit code: ${PIPESTATUS[0]}"
           test -s "$RUNNER_TEMP/scout-consumer-example.md" || { echo "::error::Scout produced no report for the consumer example"; exit 1; }
           # The summary row reads: | crate | Analyzed | critical | medium | minor | enhancement |
-          grep -Eq '\| *Analyzed *\| *0 *\| *0 *\| *0 *\| *0 *\|' "$RUNNER_TEMP/scout-consumer-example.md" \
+          # Critical, medium and minor must be 0. Enhancements are reported, not
+          # enforced: the only one is "use the latest soroban-sdk", and the SDK
+          # version is pinned on purpose (see docs/SECURITY_REVIEW_V2.md).
+          grep -Eq '\| *Analyzed *\| *0 *\| *0 *\| *0 *\| *[0-9]+ *\|' "$RUNNER_TEMP/scout-consumer-example.md" \
             || { echo "::error::Scout reported findings for the consumer example (see the report)"; exit 1; }
       - name: Reports
         if: always()

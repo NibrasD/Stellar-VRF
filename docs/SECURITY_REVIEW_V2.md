@@ -276,7 +276,17 @@ resolved, so the run now fails on any finding.
 
 Consumer example: 2 integer-overflow findings (rewritten the same way) and 2
 "emit an event when storage changes" suggestions (events added). Both
-contracts now report zero findings.
+contracts now report zero critical, medium and minor findings, and the run
+fails if that changes.
+
+One "enhancement" remains and is not enforced: *use the latest version of
+Soroban* (soroban-sdk 30.0.0 is published; the contracts pin 26.1.0). The pin
+is deliberate. A contract built with SDK 26 runs on any network at protocol
+26 or later, and everything in this review (tests, fuzzing, the host source
+that was read, every Testnet run, on a protocol-30 network) was done with that
+build. Moving to a new major SDK would restart that work and would tie the
+WASM to the newest protocol; it is a decision for a later version, not a
+defect of this one.
 
 Scout itself could not be built at first: its dependency dylint clones
 `rust-lang/rust-clippy` and checks out a branch `master`, which was renamed
