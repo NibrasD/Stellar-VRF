@@ -66,7 +66,7 @@ filesystems don't — another reason it is a development fallback only.
 ### What this guarantees — and what it does not
 
 To be precise about the strength of the claim (see also
-[`HA_FAILOVER_EVIDENCE.md`](HA_FAILOVER_EVIDENCE.md) § *Terminology*):
+[`v1/HA_FAILOVER_EVIDENCE.md`](v1/HA_FAILOVER_EVIDENCE.md) § *Terminology*):
 
 - ✅ **Correctness of the result** is guaranteed unconditionally, by the contract's
   on-chain `Fulfilled` flag — not by the lease. Two leaders cannot produce two

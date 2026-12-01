@@ -59,7 +59,9 @@ minutes), so have the signers ready before you run it:
 ADMIN_PUBLIC=G… ORACLE_STELLAR_SECRET=S… ORACLE_BLS_SECRET_KEY=… node v2_deploy.mjs
 ```
 
-Defaults: fee 0.2 XLM in native XLM, round offset 4, rotation timelock 2 880
+Defaults: fee 0.2 XLM in native XLM, **maximum fee 2 XLM**
+(`MAX_FEE_STROOPS`; the admin can later change the fee but never above this,
+and the maximum itself can never be changed: choose it now), round offset 4, rotation timelock 2 880
 ledgers (~4 h), admin-transfer timelock 8 640 ledgers (~12 h). The timelocks
 are ledger counts: if you want more wall-clock margin, set
 `ROTATION_TIMELOCK_LEDGERS` / `ADMIN_TIMELOCK_LEDGERS` higher now. They
@@ -87,8 +89,8 @@ The timelocks protect users only if someone notices a proposal.
 
 - [ ] Cron, every 5 minutes, on a host with **no keys**:
       `NETWORK=mainnet CONTRACT_ADDRESS=C… node v2_monitor.mjs`
-      and alert on a non-zero exit. It reports pending rotations and
-      admin transfers, a revoked active epoch, an admin account that is not a
+      and alert on a non-zero exit. It reports pending rotations, fee
+      changes and admin transfers, a revoked active epoch, an admin account that is not a
       multisig, a low operator balance and entries close to expiry.
 - [ ] Cron, weekly, with the keeper key only: `node ttl_extend.mjs --mainnet`.
       A contract with no traffic expires otherwise.
@@ -96,20 +98,23 @@ The timelocks protect users only if someone notices a proposal.
 
 When you intend a governance action yourself, run the monitor with
 `MONITOR_EXPECT=rotation` (or `admin`) so the expected proposal is
-reported as information instead of an alert.
+reported as information instead of an alert (`fee` for a fee change).
 
-## 6. Publish the SDK and update the pages
+## 6. Publish the pages and the SDK
 
+- [ ] Put the contract address into the pages and READMEs, commit, push:
+      `scripts/set_contract.sh mainnet C…`
+- [ ] Run the "Deploy to GitHub Pages" workflow (Actions tab → Run workflow).
+      It refuses to publish without a Mainnet address. Until you run it, the
+      published site stays as it was.
 - [ ] Publish `stellar-vrf-sdk` 3.0.0 to npm and crates.io (see
       `SDK_RELEASE.md`). 2.x stays the SDK for the V1 contract.
-- [ ] Point the dashboard, playground and integration guide at the V2
-      contract. They currently target V1 and assume sequential request ids and
-      a `public_key` field in the proof.
 
 ## 7. Moving users off V1
 
 - [ ] Announce the V2 address and that V1 will stop being served on a date.
-- [ ] Keep the V1 worker running until V1 has no pending requests, then stop
+- [ ] The V1 worker runs from the `v1` branch (`git checkout v1`), never from
+      `main`. Keep it running until V1 has no pending requests, then stop
       it. V1 requests that are never fulfilled remain refundable by their
       requesters.
 - [ ] Do not register the V1 keys on V2.
@@ -119,6 +124,8 @@ reported as information instead of an alert.
 | Situation | Action |
 |---|---|
 | Operator key suspected stolen | `v2_rotate.mjs revoke <active epoch>` (2 signers, immediate). Pending requests become refundable at once; new requests stop until a rotation executes (~4 h). Then `propose` with new keys. A stolen operator key cannot choose outputs, only withhold. |
-| Unexpected `pending KEY ROTATION / ADMIN TRANSFER` alert | Two admin signer keys were used without your knowledge. If you still control two signers, cancel it (`v2_rotate.mjs cancel` or `cancel-admin-transfer`) and replace the signers. If you do not, you cannot stop it: tell users immediately; the timelock (~4 h for a rotation, ~12 h for an admin transfer) is their time to stop using the contract. Neither can change a result or the code. |
+| Unexpected `pending KEY ROTATION / FEE CHANGE / ADMIN TRANSFER` alert | Two admin signer keys were used without your knowledge. If you still control two signers, cancel it (`v2_rotate.mjs cancel`, `cancel-fee` or `cancel-admin-transfer`) and replace the signers. If you do not, you cannot stop it: tell users immediately; the timelock (~4 h for a rotation, ~12 h for an admin transfer) is their time to stop using the contract. Neither can change a result or the code. |
 | Worker down | Requests expire after 5 minutes and are refundable. Restart; it recovers open requests from recent events. |
 | Planned key rotation | Runbook in `V2_SECURITY_MODEL.md`. |
+| Changing the fee | `v2_rotate.mjs propose-fee <stroops>` (2 signers), wait the admin timelock (~12 h), `execute-fee`. Run the monitor with `MONITOR_EXPECT=fee` meanwhile. Only later requests pay the new fee. |
+| A call is refused | The error is `Error(Contract, #N)`: look N up in the `Error` enum (`soroban-contract/src/lib.rs`) or let the JS SDK name it. |

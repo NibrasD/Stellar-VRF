@@ -10,7 +10,7 @@ extern crate std;
 
 use crate::testkeys::{TEST_G2_TIMES_2, TEST_G2_TIMES_3};
 use crate::{
-    BlsVrfProof, DataKey, EpochStatus, VRFOracleContract, VRFOracleContractClient,
+    BlsVrfProof, DataKey, EpochStatus, Error, VRFOracleContract, VRFOracleContractClient,
     BLS12_381_G2_GENERATOR, EXPIRY_ROUNDS, MIN_ADMIN_TIMELOCK_LEDGERS,
     MIN_ROTATION_TIMELOCK_LEDGERS, POP_BLS_DST, TIMEOUT_ROUNDS, VRF_DST,
 };
@@ -30,6 +30,7 @@ const OFFSET: u32 = 4;
 const ROUND: u64 = 32_427_720;
 const CONTEXT: &[u8] = b"Nonzero-fee Mainnet CPU Profiling 2026";
 const FEE: i128 = 2_000_000;
+const MAX_FEE: i128 = 20_000_000;
 
 struct T {
     env: Env,
@@ -74,6 +75,7 @@ fn setup_with_fee(fee: i128) -> T {
             &fee,
             &MIN_ROTATION_TIMELOCK_LEDGERS,
             &MIN_ADMIN_TIMELOCK_LEDGERS,
+            &MAX_FEE,
         ),
     );
     let client = VRFOracleContractClient::new(&env, &id);
@@ -334,6 +336,7 @@ fn try_construct(
             &0i128,
             &rot,
             &adm,
+            &MAX_FEE,
         ),
     );
 }
@@ -342,37 +345,37 @@ const ROT: u32 = MIN_ROTATION_TIMELOCK_LEDGERS;
 const ADM: u32 = MIN_ADMIN_TIMELOCK_LEDGERS;
 
 #[test]
-#[should_panic(expected = "admin must differ from oracle operator")]
+#[should_panic(expected = "Error(Contract, #1002)")] // AdminIsOperator
 fn test_init_rejects_admin_eq_operator() {
     try_construct(true, E1_PK, FIX_DRAND_PK, OFFSET, ROT, ADM);
 }
 
 #[test]
-#[should_panic(expected = "round_offset below minimum")]
+#[should_panic(expected = "Error(Contract, #1005)")] // RoundOffsetBelowMinimum
 fn test_init_rejects_low_round_offset() {
     try_construct(false, E1_PK, FIX_DRAND_PK, 3, ROT, ADM);
 }
 
 #[test]
-#[should_panic(expected = "rotation timelock below minimum")]
+#[should_panic(expected = "Error(Contract, #1003)")] // TimelockBelowMinimum
 fn test_init_rejects_low_rotation_timelock() {
     try_construct(false, E1_PK, FIX_DRAND_PK, OFFSET, ROT - 1, ADM);
 }
 
 #[test]
-#[should_panic(expected = "admin timelock below minimum")]
+#[should_panic(expected = "Error(Contract, #1003)")] // TimelockBelowMinimum
 fn test_init_rejects_low_admin_timelock() {
     try_construct(false, E1_PK, FIX_DRAND_PK, OFFSET, ROT, ADM - 1);
 }
 
 #[test]
-#[should_panic(expected = "oracle pk must differ from drand pk")]
+#[should_panic(expected = "Error(Contract, #1010)")] // OracleKeyEqualsDrandKey
 fn test_init_rejects_identical_keys() {
     try_construct(false, TEST_G2_TIMES_2, TEST_G2_TIMES_2, OFFSET, ROT, ADM);
 }
 
 #[test]
-#[should_panic(expected = "oracle pk must not be the G2 generator")]
+#[should_panic(expected = "Error(Contract, #1008)")] // KeyIsGenerator
 fn test_init_rejects_generator_key() {
     try_construct(
         false,
@@ -385,7 +388,7 @@ fn test_init_rejects_generator_key() {
 }
 
 #[test]
-#[should_panic(expected = "drand pk is the point at infinity")]
+#[should_panic(expected = "Error(Contract, #1007)")] // KeyIsInfinity
 fn test_init_rejects_infinity_drand_key() {
     let mut inf = [0u8; 192];
     inf[0] = 0x40;
@@ -483,7 +486,7 @@ fn test_request_event_carries_epoch_and_round() {
 }
 
 #[test]
-#[should_panic(expected = "context exceeds maximum length")]
+#[should_panic(expected = "Error(Contract, #1022)")] // ContextTooLong
 fn test_request_oversized_context_rejected() {
     let t = setup();
     let big = Bytes::from_slice(&t.env, &[0u8; 1025]);
@@ -491,7 +494,7 @@ fn test_request_oversized_context_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "callback_contract must be the requester")]
+#[should_panic(expected = "Error(Contract, #1021)")] // CallbackNotRequester
 fn test_request_with_callback_requester_mismatch_rejected() {
     let t = setup();
     t.client.request_with_callback(
@@ -503,7 +506,7 @@ fn test_request_with_callback_requester_mismatch_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "callback_fn must be 'on_vrf'")]
+#[should_panic(expected = "Error(Contract, #1020)")] // CallbackFnNotOnVrf
 fn test_request_with_callback_wrong_fn_rejected() {
     let t = setup();
     let r = requester(&t);
@@ -512,7 +515,7 @@ fn test_request_with_callback_wrong_fn_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "active epoch not accepting requests")]
+#[should_panic(expected = "Error(Contract, #1023)")] // EpochNotActive
 fn test_revoked_active_epoch_blocks_requests() {
     let t = setup();
     t.client.revoke_epoch(&t.admin, &1);
@@ -581,7 +584,7 @@ fn test_fulfill_records_operator_auth() {
 }
 
 #[test]
-#[should_panic(expected = "already fulfilled")]
+#[should_panic(expected = "Error(Contract, #1031)")] // AlreadyFulfilled
 fn test_fulfill_duplicate_rejected() {
     let t = setup();
     let id = t.client.request(&ctx(&t.env), &requester(&t));
@@ -590,14 +593,14 @@ fn test_fulfill_duplicate_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "request not found")]
+#[should_panic(expected = "Error(Contract, #1030)")] // RequestNotFound
 fn test_fulfill_unknown_request_rejected() {
     let t = setup();
     t.client.fulfill(&9, &e1_proof(&t.env));
 }
 
 #[test]
-#[should_panic(expected = "drand round mismatch")]
+#[should_panic(expected = "Error(Contract, #1041)")] // RoundMismatch
 fn test_fulfill_wrong_round_rejected() {
     let t = setup();
     let id = t.client.request(&ctx(&t.env), &requester(&t));
@@ -607,7 +610,7 @@ fn test_fulfill_wrong_round_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "drand signature verification failed")]
+#[should_panic(expected = "Error(Contract, #1043)")] // DrandSignatureInvalid
 fn test_fulfill_forged_drand_signature_rejected() {
     let t = setup();
     let id = t.client.request(&ctx(&t.env), &requester(&t));
@@ -618,7 +621,7 @@ fn test_fulfill_forged_drand_signature_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "alpha seed mismatch")]
+#[should_panic(expected = "Error(Contract, #1044)")] // AlphaMismatch
 fn test_fulfill_tampered_alpha_rejected() {
     let t = setup();
     let id = t.client.request(&ctx(&t.env), &requester(&t));
@@ -629,7 +632,7 @@ fn test_fulfill_tampered_alpha_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "alpha seed mismatch")]
+#[should_panic(expected = "Error(Contract, #1044)")] // AlphaMismatch
 fn test_fulfill_other_request_proof_rejected() {
     // A valid proof for request #1 cannot be replayed on request #2.
     let t = setup();
@@ -640,7 +643,7 @@ fn test_fulfill_other_request_proof_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "bls vrf verification failed")]
+#[should_panic(expected = "Error(Contract, #1045)")] // VrfProofInvalid
 fn test_fulfill_gamma_from_wrong_key_rejected() {
     // Correct alpha, but gamma computed with the epoch-2 key.
     let t = setup();
@@ -657,7 +660,7 @@ fn test_fulfill_gamma_from_wrong_key_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "beta output mismatch")]
+#[should_panic(expected = "Error(Contract, #1046)")] // BetaMismatch
 fn test_fulfill_tampered_beta_rejected() {
     let t = setup();
     let id = t.client.request(&ctx(&t.env), &requester(&t));
@@ -668,7 +671,7 @@ fn test_fulfill_tampered_beta_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "epoch revoked")]
+#[should_panic(expected = "Error(Contract, #1040)")] // EpochRevoked
 fn test_fulfill_revoked_epoch_rejected() {
     let t = setup();
     let id = t.client.request(&ctx(&t.env), &requester(&t));
@@ -677,7 +680,7 @@ fn test_fulfill_revoked_epoch_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "request refunded")]
+#[should_panic(expected = "Error(Contract, #1032)")] // AlreadyRefunded
 fn test_fulfill_after_refund_rejected() {
     let t = setup();
     let id = t.client.request(&ctx(&t.env), &requester(&t));
@@ -709,7 +712,7 @@ fn test_fulfill_and_refund_windows_are_disjoint() {
 }
 
 #[test]
-#[should_panic(expected = "fulfillment window closed")]
+#[should_panic(expected = "Error(Contract, #1042)")] // FulfillmentWindowClosed
 fn test_fulfill_after_window_rejected() {
     let t = setup();
     let id = t.client.request(&ctx(&t.env), &requester(&t));
@@ -738,7 +741,7 @@ fn test_late_valid_proof_cannot_beat_refund() {
 // ── Alpha is bound to the contract (audit finding L-1) ──────────────────────
 
 #[test]
-#[should_panic(expected = "alpha seed mismatch")]
+#[should_panic(expected = "Error(Contract, #1044)")] // AlphaMismatch
 fn test_proof_for_another_deployment_rejected() {
     // Same oracle key, same drand key, same request id / context / round /
     // epoch, but a different contract instance: the proof must not carry over.
@@ -757,6 +760,7 @@ fn test_proof_for_another_deployment_rejected() {
             &0i128,
             &MIN_ROTATION_TIMELOCK_LEDGERS,
             &MIN_ADMIN_TIMELOCK_LEDGERS,
+            &MAX_FEE,
         ),
     );
     let other = VRFOracleContractClient::new(&t.env, &other);
@@ -852,7 +856,7 @@ fn test_failing_callback_cannot_undo_result_and_stays_retryable() {
 }
 
 #[test]
-#[should_panic(expected = "request not yet fulfilled")]
+#[should_panic(expected = "Error(Contract, #1033)")] // NotFulfilled
 fn test_deliver_before_fulfill_rejected() {
     let t = setup();
     let consumer = t.env.register(good_consumer::GoodConsumer, ());
@@ -887,7 +891,7 @@ fn test_cleanup_waits_for_delivery_and_keeps_beta() {
 }
 
 #[test]
-#[should_panic(expected = "only requester or oracle can cleanup")]
+#[should_panic(expected = "Error(Contract, #1053)")] // NotRequesterOrOperator
 fn test_cleanup_by_stranger_rejected() {
     let t = setup();
     let id = t.client.request(&ctx(&t.env), &requester(&t));
@@ -900,7 +904,7 @@ fn test_cleanup_by_stranger_rejected() {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 #[test]
-#[should_panic(expected = "timeout window not reached")]
+#[should_panic(expected = "Error(Contract, #1060)")] // TimeoutNotReached
 fn test_timeout_refund_too_early() {
     let t = setup();
     let id = t.client.request(&ctx(&t.env), &requester(&t));
@@ -954,7 +958,7 @@ fn test_timeout_refund_before_expiry_fails_without_requester_auth() {
 }
 
 #[test]
-#[should_panic(expected = "already refunded")]
+#[should_panic(expected = "Error(Contract, #1032)")] // AlreadyRefunded
 fn test_timeout_refund_double_rejected() {
     let t = setup();
     let id = t.client.request(&ctx(&t.env), &requester(&t));
@@ -966,7 +970,7 @@ fn test_timeout_refund_double_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "already fulfilled")]
+#[should_panic(expected = "Error(Contract, #1031)")] // AlreadyFulfilled
 fn test_timeout_refund_after_fulfill_rejected() {
     let t = setup();
     let id = t.client.request(&ctx(&t.env), &requester(&t));
@@ -991,7 +995,7 @@ fn test_emergency_refund_on_revoked_epoch() {
 }
 
 #[test]
-#[should_panic(expected = "emergency refund only for revoked epochs")]
+#[should_panic(expected = "Error(Contract, #1061)")] // EpochNotRevoked
 fn test_emergency_refund_on_active_epoch_rejected() {
     let t = setup();
     let id = t.client.request(&ctx(&t.env), &requester(&t));
@@ -1053,7 +1057,7 @@ fn test_new_key_cannot_fulfill_old_epoch_request() {
 }
 
 #[test]
-#[should_panic(expected = "rotation timelock not elapsed")]
+#[should_panic(expected = "Error(Contract, #1072)")] // TimelockNotElapsed
 fn test_rotation_before_timelock_rejected() {
     let t = setup();
     let sig = pop(&t, 2, &E2_SK, &E2_PK);
@@ -1068,7 +1072,7 @@ fn test_rotation_before_timelock_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "BLS proof of possession failed")]
+#[should_panic(expected = "Error(Contract, #1073)")] // PopInvalid
 fn test_rotation_pop_for_other_epoch_rejected() {
     let t = setup();
     let sig = pop(&t, 3, &E2_SK, &E2_PK);
@@ -1081,7 +1085,7 @@ fn test_rotation_pop_for_other_epoch_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "BLS proof of possession failed")]
+#[should_panic(expected = "Error(Contract, #1073)")] // PopInvalid
 fn test_rotation_pop_from_other_contract_rejected() {
     let t = setup();
     // A second instance in the same environment.
@@ -1099,6 +1103,7 @@ fn test_rotation_pop_from_other_contract_rejected() {
             &0i128,
             &MIN_ROTATION_TIMELOCK_LEDGERS,
             &MIN_ADMIN_TIMELOCK_LEDGERS,
+            &MAX_FEE,
         ),
     );
     assert_ne!(other, t.client.address);
@@ -1113,7 +1118,7 @@ fn test_rotation_pop_from_other_contract_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "new operator must differ from admin")]
+#[should_panic(expected = "Error(Contract, #1002)")] // AdminIsOperator
 fn test_rotation_operator_eq_admin_rejected() {
     let t = setup();
     let sig = pop(&t, 2, &E2_SK, &E2_PK);
@@ -1126,7 +1131,7 @@ fn test_rotation_operator_eq_admin_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "unauthorized: not admin")]
+#[should_panic(expected = "Error(Contract, #1001)")] // NotAdmin
 fn test_rotation_by_operator_rejected() {
     let t = setup();
     let sig = pop(&t, 2, &E2_SK, &E2_PK);
@@ -1139,7 +1144,7 @@ fn test_rotation_by_operator_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "pending rotation already exists")]
+#[should_panic(expected = "Error(Contract, #1070)")] // RotationPending
 fn test_concurrent_rotation_rejected() {
     let t = setup();
     let sig = pop(&t, 2, &E2_SK, &E2_PK);
@@ -1247,7 +1252,7 @@ fn test_admin_transfer_after_timelock() {
 }
 
 #[test]
-#[should_panic(expected = "new admin must differ from operator")]
+#[should_panic(expected = "Error(Contract, #1002)")] // AdminIsOperator
 fn test_admin_transfer_to_operator_rejected() {
     let t = setup();
     t.client.propose_admin_transfer(&t.admin, &t.operator);
@@ -1320,7 +1325,7 @@ fn test_derive_from_real_fulfillment() {
 }
 
 #[test]
-#[should_panic(expected = "request not yet fulfilled")]
+#[should_panic(expected = "Error(Contract, #1033)")] // NotFulfilled
 fn test_derive_requires_fulfillment() {
     let t = setup();
     let id = t.client.request(&ctx(&t.env), &requester(&t));
@@ -1328,7 +1333,7 @@ fn test_derive_requires_fulfillment() {
 }
 
 #[test]
-#[should_panic(expected = "max must be > 0")]
+#[should_panic(expected = "Error(Contract, #1090)")] // MaxIsZero
 fn test_derive_zero_max_rejected() {
     let t = setup();
     let id = t.client.request(&ctx(&t.env), &requester(&t));
@@ -1337,7 +1342,7 @@ fn test_derive_zero_max_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "domain exceeds maximum length")]
+#[should_panic(expected = "Error(Contract, #1091)")] // DomainTooLong
 fn test_derive_long_domain_rejected() {
     let t = setup();
     let id = t.client.request(&ctx(&t.env), &requester(&t));
@@ -1541,4 +1546,285 @@ fn test_fulfill_event_wire_format_v2() {
         hex.push_str(&std::format!("{:02x}", b));
     }
     assert_eq!(hex, EVT_FULFILL_V2_XDR_HEX);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// FEE GOVERNANCE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const NEW_FEE: i128 = 5_000_000;
+
+/// What a caller of a `try_*` client method (or an on-chain client) receives.
+fn code(e: Error) -> soroban_sdk::Error {
+    soroban_sdk::Error::from_contract_error(e as u32)
+}
+
+#[test]
+fn test_fee_change_applies_only_to_later_requests() {
+    let t = setup_with_fee(FEE);
+    let r = funded_requester(&t);
+    let start = balance(&t, &r);
+
+    // Request #1 is made at the old fee, before the change executes.
+    let id1 = t.client.request(&ctx(&t.env), &r);
+    assert_eq!(t.client.request_fee(&id1), Some(FEE));
+
+    t.client.propose_fee_change(&t.admin, &NEW_FEE);
+    assert_eq!(
+        t.client.fee().1,
+        FEE,
+        "a proposal changes nothing until executed"
+    );
+    assert_eq!(
+        t.client.pending_fee_change().unwrap().new_fee_amount,
+        NEW_FEE
+    );
+    advance_ledgers(&t.env, MIN_ADMIN_TIMELOCK_LEDGERS);
+    t.client.execute_fee_change(&t.admin);
+    assert_eq!(t.client.fee().1, NEW_FEE);
+    assert!(t.client.pending_fee_change().is_none());
+
+    // Request #2 pays the new fee.
+    let id2 = t.client.request(&ctx(&t.env), &r);
+    assert_eq!(t.client.request_fee(&id2), Some(NEW_FEE));
+    assert_eq!(balance(&t, &r), start - FEE - NEW_FEE);
+    assert_eq!(balance(&t, &t.client.address), FEE + NEW_FEE);
+
+    // Request #1 still pays out exactly what it escrowed.
+    t.client.fulfill(&id1, &e1_proof(&t.env));
+    assert_eq!(balance(&t, &t.operator), FEE);
+    assert_eq!(t.client.request_fee(&id1), None);
+
+    // Request #2 is refunded exactly what it escrowed.
+    t.env
+        .ledger()
+        .set_timestamp(ts_of_round(ROUND + TIMEOUT_ROUNDS + 1));
+    t.client.timeout_refund(&id2);
+    assert_eq!(balance(&t, &r), start - FEE);
+    assert_eq!(balance(&t, &t.client.address), 0, "nothing is left behind");
+}
+
+#[test]
+fn test_fee_change_cannot_touch_an_open_request_even_when_lowered_to_zero() {
+    let t = setup_with_fee(FEE);
+    let r = funded_requester(&t);
+    let start = balance(&t, &r);
+    let id = t.client.request(&ctx(&t.env), &r);
+    t.client.propose_fee_change(&t.admin, &0);
+    advance_ledgers(&t.env, MIN_ADMIN_TIMELOCK_LEDGERS);
+    t.client.execute_fee_change(&t.admin);
+    t.env
+        .ledger()
+        .set_timestamp(ts_of_round(ROUND + TIMEOUT_ROUNDS + 1));
+    t.client.timeout_refund(&id);
+    assert_eq!(balance(&t, &r), start, "the full old fee comes back");
+}
+
+#[test]
+fn test_fee_change_rules() {
+    let t = setup_with_fee(FEE);
+    assert_eq!(t.client.max_fee(), MAX_FEE);
+    // Only the admin.
+    assert_eq!(
+        t.client.try_propose_fee_change(&t.operator, &NEW_FEE),
+        Err(Ok(code(Error::NotAdmin)))
+    );
+    // Never above the cap fixed at construction, never negative.
+    assert_eq!(
+        t.client.try_propose_fee_change(&t.admin, &(MAX_FEE + 1)),
+        Err(Ok(code(Error::FeeOutOfRange)))
+    );
+    assert_eq!(
+        t.client.try_propose_fee_change(&t.admin, &-1),
+        Err(Ok(code(Error::FeeOutOfRange)))
+    );
+    assert_eq!(
+        t.client.try_execute_fee_change(&t.admin),
+        Err(Ok(code(Error::NoPendingFeeChange)))
+    );
+    t.client.propose_fee_change(&t.admin, &MAX_FEE);
+    assert_eq!(
+        t.client.try_propose_fee_change(&t.admin, &NEW_FEE),
+        Err(Ok(code(Error::FeeChangePending)))
+    );
+    // Not before the timelock.
+    advance_ledgers(&t.env, MIN_ADMIN_TIMELOCK_LEDGERS - 1);
+    assert_eq!(
+        t.client.try_execute_fee_change(&t.admin),
+        Err(Ok(code(Error::TimelockNotElapsed)))
+    );
+    // Cancel leaves the fee unchanged and allows a new proposal.
+    t.client.cancel_fee_change(&t.admin);
+    assert_eq!(t.client.fee().1, FEE);
+    assert!(t.client.pending_fee_change().is_none());
+    t.client.propose_fee_change(&t.admin, &NEW_FEE);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #1006)")] // FeeOutOfRange
+fn test_init_rejects_fee_above_max() {
+    setup_with_fee(MAX_FEE + 1);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// TYPED ERRORS
+// ═══════════════════════════════════════════════════════════════════════════════
+
+/// The numbers are the on-chain interface (`Error(Contract, #N)`): the SDKs and
+/// the worker decode them. The contract is immutable, so they can never change.
+#[test]
+fn test_error_codes_are_stable() {
+    let expected: [(Error, u32); 47] = [
+        (Error::NotAdmin, 1001),
+        (Error::AdminIsOperator, 1002),
+        (Error::TimelockBelowMinimum, 1003),
+        (Error::InvalidDrandPeriod, 1004),
+        (Error::RoundOffsetBelowMinimum, 1005),
+        (Error::FeeOutOfRange, 1006),
+        (Error::KeyIsInfinity, 1007),
+        (Error::KeyIsGenerator, 1008),
+        (Error::KeyNotInSubgroup, 1009),
+        (Error::OracleKeyEqualsDrandKey, 1010),
+        (Error::CallbackFnNotOnVrf, 1020),
+        (Error::CallbackNotRequester, 1021),
+        (Error::ContextTooLong, 1022),
+        (Error::EpochNotActive, 1023),
+        (Error::RequestNotFound, 1030),
+        (Error::AlreadyFulfilled, 1031),
+        (Error::AlreadyRefunded, 1032),
+        (Error::NotFulfilled, 1033),
+        (Error::EpochRevoked, 1040),
+        (Error::RoundMismatch, 1041),
+        (Error::FulfillmentWindowClosed, 1042),
+        (Error::DrandSignatureInvalid, 1043),
+        (Error::AlphaMismatch, 1044),
+        (Error::VrfProofInvalid, 1045),
+        (Error::BetaMismatch, 1046),
+        (Error::NoPendingCallback, 1050),
+        (Error::ProofNotFound, 1051),
+        (Error::CallbackNotDelivered, 1052),
+        (Error::NotRequesterOrOperator, 1053),
+        (Error::ContextRemoved, 1054),
+        (Error::TimeoutNotReached, 1060),
+        (Error::EpochNotRevoked, 1061),
+        (Error::RotationPending, 1070),
+        (Error::NoPendingRotation, 1071),
+        (Error::TimelockNotElapsed, 1072),
+        (Error::PopInvalid, 1073),
+        (Error::EpochNotFound, 1074),
+        (Error::EpochAlreadyRevoked, 1075),
+        (Error::AdminTransferPending, 1076),
+        (Error::NoPendingAdminTransfer, 1077),
+        (Error::FeeChangePending, 1078),
+        (Error::NoPendingFeeChange, 1079),
+        (Error::MaxIsZero, 1090),
+        (Error::DomainTooLong, 1091),
+        (Error::InternalState, 1100),
+        (Error::Overflow, 1101),
+        (Error::TimeoutNotReached, 1060),
+    ];
+    for (e, n) in expected {
+        assert_eq!(e as u32, n);
+    }
+}
+
+#[test]
+fn test_callers_get_the_precise_reason() {
+    let t = setup();
+    let r = requester(&t);
+    assert_eq!(
+        t.client.try_fulfill(&999, &e1_proof(&t.env)),
+        Err(Ok(code(Error::RequestNotFound)))
+    );
+    // An id that was never requested is "not found", not "not fulfilled yet".
+    assert_eq!(
+        t.client.try_get_beta(&999),
+        Err(Ok(code(Error::RequestNotFound)))
+    );
+    assert_eq!(
+        t.client.try_get_proof(&999),
+        Err(Ok(code(Error::RequestNotFound)))
+    );
+    assert_eq!(
+        t.client.try_get_context(&999),
+        Err(Ok(code(Error::RequestNotFound)))
+    );
+    assert_eq!(
+        t.client.try_deliver(&999),
+        Err(Ok(code(Error::RequestNotFound)))
+    );
+    let id = t.client.request(&ctx(&t.env), &r);
+    assert_eq!(
+        t.client.try_timeout_refund(&id),
+        Err(Ok(code(Error::TimeoutNotReached)))
+    );
+    assert_eq!(
+        t.client.try_deliver(&id),
+        Err(Ok(code(Error::NotFulfilled)))
+    );
+    assert_eq!(
+        t.client.try_get_proof(&id),
+        Err(Ok(code(Error::NotFulfilled)))
+    );
+    assert_eq!(
+        t.client.try_get_beta(&id),
+        Err(Ok(code(Error::NotFulfilled)))
+    );
+    t.client.fulfill(&id, &e1_proof(&t.env));
+    assert_eq!(
+        t.client.try_deliver(&id),
+        Err(Ok(code(Error::NoPendingCallback)))
+    );
+    assert_eq!(
+        t.client.try_timeout_refund(&id),
+        Err(Ok(code(Error::AlreadyFulfilled)))
+    );
+    // Still the precise reason after the proof and context were cleaned up.
+    t.client.cleanup_proof(&id, &r);
+    assert_eq!(
+        t.client.try_fulfill(&id, &e1_proof(&t.env)),
+        Err(Ok(code(Error::AlreadyFulfilled)))
+    );
+    assert_eq!(
+        t.client.try_get_proof(&id),
+        Err(Ok(code(Error::ProofNotFound)))
+    );
+    assert_eq!(
+        t.client.try_get_context(&id),
+        Err(Ok(code(Error::ContextRemoved)))
+    );
+    // The result itself survives the cleanup.
+    assert_eq!(t.client.get_beta(&id), BytesN::from_array(&t.env, &E1_BETA));
+}
+
+#[test]
+fn test_late_fulfill_reports_window_closed_and_refund_reports_already_refunded() {
+    let t = setup();
+    let r = requester(&t);
+    let id = t.client.request(&ctx(&t.env), &r);
+    t.env
+        .ledger()
+        .set_timestamp(ts_of_round(ROUND + TIMEOUT_ROUNDS + 1));
+    assert_eq!(
+        t.client.try_fulfill(&id, &e1_proof(&t.env)),
+        Err(Ok(code(Error::FulfillmentWindowClosed)))
+    );
+    t.client.timeout_refund(&id);
+    assert_eq!(
+        t.client.try_timeout_refund(&id),
+        Err(Ok(code(Error::AlreadyRefunded)))
+    );
+    assert_eq!(
+        t.client.try_fulfill(&id, &e1_proof(&t.env)),
+        Err(Ok(code(Error::AlreadyRefunded)))
+    );
+    // A refunded request has no result, and says so.
+    assert_eq!(
+        t.client.try_get_beta(&id),
+        Err(Ok(code(Error::AlreadyRefunded)))
+    );
+    assert_eq!(
+        t.client.try_deliver(&id),
+        Err(Ok(code(Error::AlreadyRefunded)))
+    );
 }

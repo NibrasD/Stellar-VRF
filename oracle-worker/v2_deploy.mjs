@@ -13,10 +13,14 @@
  *                           signs its own constructor authorization.
  *   ORACLE_BLS_SECRET_KEY   operator BLS secret (hex) for epoch 1.
  *   FEE_STROOPS             per-request fee in native XLM (default 2000000).
+ *   MAX_FEE_STROOPS         the highest fee the admin can ever set (default
+ *                           20000000 = 2 XLM). Fixed for the life of the
+ *                           contract: choose it with care.
  *   ROUND_OFFSET            default 4 (contract minimum).
  *   ROTATION_TIMELOCK_LEDGERS / ADMIN_TIMELOCK_LEDGERS
  *                           defaults 2880 (~4 h) / 8640 (~12 h), the minimums.
- *                           The admin timelock applies to admin transfers. The
+ *                           The admin timelock applies to admin transfers and
+ *                           fee changes. The
  *                           contract has no upgrade path: its code is fixed.
  *   WASM_PATH               default ../soroban-contract/target/wasm32v1-none/release/soroban_vrf_oracle.wasm
  *
@@ -67,6 +71,8 @@ const OPERATOR = Keypair.fromSecret(need("ORACLE_STELLAR_SECRET"));
 if (ADMIN === OPERATOR.publicKey()) throw new Error("ADMIN_PUBLIC must differ from the operator account");
 const ORACLE_BLS_PK = blsPublicKey(need("ORACLE_BLS_SECRET_KEY"));
 const FEE = BigInt(process.env.FEE_STROOPS ?? "2000000");
+const MAX_FEE = BigInt(process.env.MAX_FEE_STROOPS ?? "20000000");
+if (FEE < 0n || FEE > MAX_FEE) throw new Error("FEE_STROOPS must be between 0 and MAX_FEE_STROOPS");
 const OFFSET = Number(process.env.ROUND_OFFSET ?? "4");
 const ROT_TL = Number(process.env.ROTATION_TIMELOCK_LEDGERS ?? "2880");
 if (process.env.UPGRADE_TIMELOCK_LEDGERS) throw new Error("UPGRADE_TIMELOCK_LEDGERS is gone (the contract is immutable); use ADMIN_TIMELOCK_LEDGERS");
@@ -83,7 +89,7 @@ console.log(`\n=== Stellar VRF V2 deployment (${NET}) ===`);
 console.log(`  Admin     : ${ADMIN}`);
 console.log(`  Operator  : ${OPERATOR.publicKey()}`);
 console.log(`  BLS pk    : ${ORACLE_BLS_PK.toString("hex").slice(0, 32)}…`);
-console.log(`  Fee       : ${FEE} stroops (native XLM SAC ${CFG.xlmSac})`);
+console.log(`  Fee       : ${FEE} stroops (native XLM SAC ${CFG.xlmSac}); maximum ever ${MAX_FEE} stroops`);
 console.log(`  Offset    : ${OFFSET} rounds; timelocks rotation ${ROT_TL} / admin transfer ${ADM_TL} ledgers`);
 console.log(`  WASM      : ${WASM_PATH}`);
 console.log(`  WASM hash : ${wasmHash.toString("hex")}  (compare with the CI build)`);
@@ -124,6 +130,7 @@ const constructorArgs = [
   nativeToScVal(FEE, { type: "i128" }),
   nativeToScVal(ROT_TL, { type: "u32" }),
   nativeToScVal(ADM_TL, { type: "u32" }),
+  nativeToScVal(MAX_FEE, { type: "i128" }),
 ];
 const adminAccount = await server.getAccount(ADMIN);
 const adminSeq = adminAccount.sequenceNumber();
@@ -159,6 +166,7 @@ if (out) {
     operator: OPERATOR.publicKey(),
     oracleBlsPk: ORACLE_BLS_PK.toString("hex"),
     feeStroops: FEE.toString(),
+    maxFeeStroops: MAX_FEE.toString(),
     roundOffset: OFFSET,
     rotationTimelockLedgers: ROT_TL,
     adminTimelockLedgers: ADM_TL,

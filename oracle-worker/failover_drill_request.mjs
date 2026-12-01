@@ -3,8 +3,8 @@
  * worker is actually configured for (CONTRACT_ADDRESS in .env), print the
  * request id, TX hash, ledger and the contract the transaction targets.
  *
- * Used by the two-host failover drill (docs/HA_FAILOVER_EVIDENCE.md, Part C).
- * Unlike mainnet_proof_of_operation.mjs it has NO hardcoded contract id, so the
+ * Used by the two-host failover drill (docs/v1/HA_FAILOVER_EVIDENCE.md, Part C).
+ * It has NO hardcoded contract id, so the
  * drill can never silently target a legacy instance.
  *
  *   cd oracle-worker && node failover_drill_request.mjs

@@ -29,7 +29,7 @@
  *
  * Options:
  *   --contract <C…>    contract id (default: CONTRACT_ADDRESS from the keeper file / env,
- *                      else the repo's deployed*.json when present)
+ *                      else deployed.v2.<network>.json written by v2_deploy.mjs)
  *   --keeper-file <path>  keeper env file (or KEEPER_ENV_FILE)
  *   --force            send even if the TTL is already high
  *   --friendbot        with --keygen, Testnet only: fund the new account (Friendbot gives
@@ -85,8 +85,8 @@ const LEDGERS_PER_DAY = 86400 / SECONDS_PER_LEDGER;
 // Accounts that must never act as keeper. The contract's own oracle_address() is
 // checked as well; this list is the second line of defence.
 const KNOWN_ORACLES = new Set([
-  "GA6HYAVWPVOVB4XJHGUZSDHRVYOKLPU4JAHYPXZRSJWO2PM4HSCNKP5P", // Mainnet oracle
-  "GA2WKWFHOGUCBX573A26NQAF44UFPUCB3ZS23ROKBXOUQLU7D5V62VET", // Testnet oracle
+  "GA6HYAVWPVOVB4XJHGUZSDHRVYOKLPU4JAHYPXZRSJWO2PM4HSCNKP5P", // V1 Mainnet oracle
+  "GA2WKWFHOGUCBX573A26NQAF44UFPUCB3ZS23ROKBXOUQLU7D5V62VET", // V1 Testnet oracle
 ]);
 const ORACLE_ENV_KEYS = ["ORACLE_STELLAR_SECRET", "ORACLE_SECRET", "ORACLE_BLS_SECRET_KEY"];
 
@@ -96,7 +96,7 @@ const NETWORKS = {
     rpc: "https://soroban-testnet.stellar.org",
     passphrase: Networks.TESTNET,
     explorer: "https://stellar.expert/explorer/testnet",
-    deployed: path.resolve(__dirname, "deployed.testnet.json"),
+    deployed: path.resolve(__dirname, "deployed.v2.testnet.json"),
     // Testnet rent is far higher than Mainnet's, but Testnet XLM is free (Friendbot).
     defaultMaxFeeStroops: 5_000_000_000, // 500 XLM
   },
@@ -105,7 +105,7 @@ const NETWORKS = {
     rpc: "https://mainnet.sorobanrpc.com",
     passphrase: Networks.PUBLIC,
     explorer: "https://stellar.expert/explorer/public",
-    deployed: path.resolve(__dirname, "../soroban-contract/deployed.json"),
+    deployed: path.resolve(__dirname, "deployed.v2.mainnet.json"),
     // Real money. Rent for the ~44 KB WASM entry dominates: ~0.44 XLM per extra day on
     // Mainnet (measured by simulation), so 14 -> 60 days costs ~20 XLM.
     defaultMaxFeeStroops: 300_000_000, // 30 XLM

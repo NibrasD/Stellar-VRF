@@ -7,6 +7,7 @@
  *   NETWORK=testnet node v2_rotate.mjs cancel
  *   NETWORK=testnet node v2_rotate.mjs revoke <epoch_id>
  *   NETWORK=testnet node v2_rotate.mjs cancel-admin-transfer
+ *   NETWORK=testnet node v2_rotate.mjs propose-fee <stroops> | execute-fee | cancel-fee
  *
  * The contract has no upgrade entry point: its code cannot be replaced.
  *
@@ -74,6 +75,9 @@ if (cmd === "status") {
     epochCounter: inst.EpochCounter,
     pendingRotation: inst.PendingRot ?? null,
     pendingAdminTransfer: inst.PendingAdminXfer ?? null,
+    feeStroops: inst.FeeAmount,
+    maxFeeStroops: inst.MaxFeeAmount,
+    pendingFeeChange: inst.PendingFee ?? null,
     admin: inst.Admin,
   });
 } else if (cmd === "propose") {
@@ -101,10 +105,19 @@ if (cmd === "status") {
 } else if (cmd === "revoke") {
   if (!arg) throw new Error("usage: revoke <epoch_id>");
   await adminCall("revoke_epoch", [admin, nativeToScVal(Number(arg), { type: "u32" })]);
+} else if (cmd === "propose-fee") {
+  // Takes effect only after `execute-fee`, once the admin timelock has passed,
+  // and only for requests made after that. Never above the contract's maximum.
+  if (!/^[0-9]+$/.test(arg ?? "")) throw new Error("usage: propose-fee <fee in stroops>");
+  await adminCall("propose_fee_change", [admin, nativeToScVal(BigInt(arg), { type: "i128" })]);
+} else if (cmd === "execute-fee") {
+  await adminCall("execute_fee_change", [admin]);
+} else if (cmd === "cancel-fee") {
+  await adminCall("cancel_fee_change", [admin]);
 } else if (cmd === "cancel-admin-transfer") {
   // Incident response: stop a pending admin transfer.
   await adminCall("cancel_admin_transfer", [admin]);
 } else {
-  console.log("usage: node v2_rotate.mjs status|propose|execute|cancel|revoke <epoch_id>|cancel-admin-transfer");
+  console.log("usage: node v2_rotate.mjs status|propose|execute|cancel|revoke <epoch_id>|cancel-admin-transfer|propose-fee <stroops>|execute-fee|cancel-fee");
   process.exit(1);
 }

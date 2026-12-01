@@ -57,10 +57,15 @@ pub enum ConsumerKey {
     Admin,
     /// The trusted VRF oracle contract address (set at initialization).
     VrfContract,
-    /// Pending sample requests: sample_id → range_max.
+    /// Pending sample requests: sample_id → range_max. All of them belong to
+    /// the current `VrfContract` (see `set_vrf_contract`).
     PendingSample(u64),
-    /// Fulfilled random samples: sample_id → random_value ∈ [0, range_max).
-    SampleResult(u64),
+    /// Fulfilled random samples: (VRF contract, sample_id) → random_value ∈
+    /// [0, range_max). Keyed by the VRF contract as well, because request ids
+    /// are only unique within one VRF contract.
+    SampleResult(Address, u64),
+    /// Number of samples requested and neither delivered nor refunded.
+    PendingCount,
 }
 
 /// VRF Random Sampling Consumer Contract
@@ -177,6 +182,7 @@ impl VrfSamplingContract {
             PERSISTENT_TTL_THRESHOLD,
             PERSISTENT_TTL_EXTEND,
         );
+        add_pending(&env, 1);
         env.storage()
             .instance()
             .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND);
@@ -210,7 +216,7 @@ impl VrfSamplingContract {
         if env
             .storage()
             .persistent()
-            .has(&ConsumerKey::SampleResult(sample_id))
+            .has(&ConsumerKey::SampleResult(vrf_contract.clone(), sample_id))
         {
             panic!("already processed");
         }
@@ -229,11 +235,10 @@ impl VrfSamplingContract {
         let sample = derive_in_range(&env, sample_id, &beta_output, range_max);
 
         // Store the result.
-        env.storage()
-            .persistent()
-            .set(&ConsumerKey::SampleResult(sample_id), &sample);
+        let result_key = ConsumerKey::SampleResult(vrf_contract, sample_id);
+        env.storage().persistent().set(&result_key, &sample);
         env.storage().persistent().extend_ttl(
-            &ConsumerKey::SampleResult(sample_id),
+            &result_key,
             PERSISTENT_TTL_THRESHOLD,
             PERSISTENT_TTL_EXTEND,
         );
@@ -242,6 +247,7 @@ impl VrfSamplingContract {
         env.storage()
             .persistent()
             .remove(&ConsumerKey::PendingSample(sample_id));
+        add_pending(&env, -1);
 
         env.storage()
             .instance()
@@ -257,10 +263,58 @@ impl VrfSamplingContract {
     /// Returns the random value ∈ [0, range_max) for the given `sample_id`.
     /// Does not extend TTL on read to prevent unprivileged callers from pinning state.
     pub fn get_sample(env: Env, sample_id: u64) -> u64 {
+        let vrf_contract: Address = env
+            .storage()
+            .instance()
+            .get(&ConsumerKey::VrfContract)
+            .unwrap_or_else(|| panic!("not initialized"));
+        Self::get_sample_of(env, vrf_contract, sample_id)
+    }
+
+    /// Like `get_sample`, for a sample that was requested from an earlier VRF
+    /// contract (before `set_vrf_contract`).
+    pub fn get_sample_of(env: Env, vrf_contract: Address, sample_id: u64) -> u64 {
         env.storage()
             .persistent()
-            .get(&ConsumerKey::SampleResult(sample_id))
+            .get(&ConsumerKey::SampleResult(vrf_contract, sample_id))
             .unwrap_or_else(|| panic!("sample not available"))
+    }
+
+    /// Point this contract at another VRF contract (for example a newer
+    /// version: the VRF contract itself is immutable, so a new version is a new
+    /// address). Admin-only.
+    ///
+    /// Refused while any sample is pending. A pending sample must be answered
+    /// by the VRF contract it was requested from, and `on_vrf` trusts exactly
+    /// one VRF contract, so switching mid-flight would either strand those
+    /// samples or let the admin swap the randomness source of an open draw.
+    /// Wait for delivery, or refund them first.
+    pub fn set_vrf_contract(env: Env, caller: Address, new_vrf_contract: Address) {
+        caller.require_auth();
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&ConsumerKey::Admin)
+            .unwrap_or_else(|| panic!("not initialized"));
+        if caller != admin {
+            panic!("not authorized");
+        }
+        if pending_count(&env) != 0 {
+            panic!("samples pending");
+        }
+        env.storage()
+            .instance()
+            .set(&ConsumerKey::VrfContract, &new_vrf_contract);
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND);
+        env.events()
+            .publish((symbol_short!("set_vrf"),), new_vrf_contract);
+    }
+
+    /// Samples requested and neither delivered nor refunded.
+    pub fn pending_samples(env: Env) -> u32 {
+        pending_count(&env)
     }
 
     /// Delete a fulfilled sample result to reclaim contract storage rent.
@@ -276,14 +330,14 @@ impl VrfSamplingContract {
             panic!("not authorized");
         }
 
-        if env
+        let vrf_contract: Address = env
             .storage()
-            .persistent()
-            .has(&ConsumerKey::SampleResult(sample_id))
-        {
-            env.storage()
-                .persistent()
-                .remove(&ConsumerKey::SampleResult(sample_id));
+            .instance()
+            .get(&ConsumerKey::VrfContract)
+            .unwrap_or_else(|| panic!("not initialized"));
+        let key = ConsumerKey::SampleResult(vrf_contract, sample_id);
+        if env.storage().persistent().has(&key) {
+            env.storage().persistent().remove(&key);
         }
     }
 
@@ -309,14 +363,31 @@ impl VrfSamplingContract {
             .instance()
             .get(&ConsumerKey::VrfContract)
             .unwrap_or_else(|| panic!("not initialized"));
-        env.invoke_contract::<()>(
+        // Anyone can refund an expired request (or one of a revoked key epoch)
+        // directly on the VRF contract; the fee still comes back here. In that
+        // case there is nothing left to claim, only the pending marker to drop.
+        let already_refunded: bool = env.invoke_contract(
             &vrf_contract,
-            &Symbol::new(&env, "timeout_refund"),
+            &Symbol::new(&env, "is_refunded"),
             soroban_sdk::vec![&env, sample_id.into_val(&env)],
         );
-        env.storage()
+        if !already_refunded {
+            env.invoke_contract::<()>(
+                &vrf_contract,
+                &Symbol::new(&env, "timeout_refund"),
+                soroban_sdk::vec![&env, sample_id.into_val(&env)],
+            );
+        }
+        if env
+            .storage()
             .persistent()
-            .remove(&ConsumerKey::PendingSample(sample_id));
+            .has(&ConsumerKey::PendingSample(sample_id))
+        {
+            env.storage()
+                .persistent()
+                .remove(&ConsumerKey::PendingSample(sample_id));
+            add_pending(&env, -1);
+        }
     }
 
     /// Query the admin address.
@@ -381,9 +452,137 @@ fn derive_in_range(env: &Env, request_id: u64, beta: &BytesN<32>, max: u64) -> u
     panic!("range derivation failed: both candidates rejected");
 }
 
+fn pending_count(env: &Env) -> u32 {
+    env.storage()
+        .instance()
+        .get(&ConsumerKey::PendingCount)
+        .unwrap_or(0)
+}
+
+fn add_pending(env: &Env, delta: i32) {
+    let next = (pending_count(env) as i64 + delta as i64).max(0) as u32;
+    env.storage()
+        .instance()
+        .set(&ConsumerKey::PendingCount, &next);
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
+    use soroban_sdk::testutils::Address as _;
+
+    /// Just enough of the VRF contract's interface for the consumer's own
+    /// bookkeeping. Ids restart at 1 on every instance, like the real
+    /// contract's ids, which are only unique within one deployment.
+    #[contract]
+    struct MockVrf;
+
+    #[contractimpl]
+    impl MockVrf {
+        pub fn fee(env: Env) -> (Address, i128) {
+            (env.current_contract_address(), 0)
+        }
+        pub fn request_with_callback(
+            env: Env,
+            _context: Bytes,
+            _requester: Address,
+            _callback_contract: Address,
+            _callback_fn: Symbol,
+        ) -> u64 {
+            let n: u64 = env.storage().instance().get(&0u32).unwrap_or(0) + 1;
+            env.storage().instance().set(&0u32, &n);
+            n
+        }
+        pub fn is_refunded(env: Env, id: u64) -> bool {
+            env.storage().persistent().get(&id).unwrap_or(false)
+        }
+        pub fn timeout_refund(env: Env, id: u64) {
+            env.storage().persistent().set(&id, &true);
+        }
+    }
+
+    struct T {
+        env: Env,
+        admin: Address,
+        vrf: Address,
+        c: VrfSamplingContractClient<'static>,
+    }
+
+    fn setup() -> T {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let vrf = env.register(MockVrf, ());
+        let id = env.register(VrfSamplingContract, (&admin, &vrf));
+        let c = VrfSamplingContractClient::new(&env, &id);
+        T { env, admin, vrf, c }
+    }
+
+    fn beta(env: &Env) -> BytesN<32> {
+        BytesN::from_array(env, &[7u8; 32])
+    }
+
+    #[test]
+    fn vrf_contract_cannot_change_while_a_sample_is_pending() {
+        let t = setup();
+        let new_vrf = t.env.register(MockVrf, ());
+        let id = t.c.request_sample(&t.admin, &100);
+        assert_eq!(t.c.pending_samples(), 1);
+        assert!(t.c.try_set_vrf_contract(&t.admin, &new_vrf).is_err());
+
+        // Delivered: nothing pending any more, the switch is allowed.
+        t.c.on_vrf(&id, &beta(&t.env), &beta(&t.env));
+        assert_eq!(t.c.pending_samples(), 0);
+        t.c.set_vrf_contract(&t.admin, &new_vrf);
+        assert_eq!(t.c.vrf_contract(), new_vrf);
+    }
+
+    #[test]
+    fn samples_of_the_old_and_new_vrf_contract_do_not_collide() {
+        let t = setup();
+        let id_old = t.c.request_sample(&t.admin, &100);
+        t.c.on_vrf(&id_old, &beta(&t.env), &beta(&t.env));
+        let old_sample = t.c.get_sample(&id_old);
+
+        let new_vrf = t.env.register(MockVrf, ());
+        t.c.set_vrf_contract(&t.admin, &new_vrf);
+        // The new VRF contract hands out the same id again.
+        let id_new = t.c.request_sample(&t.admin, &1_000_000);
+        assert_eq!(id_new, id_old);
+        t.c.on_vrf(&id_new, &beta(&t.env), &beta(&t.env));
+
+        assert_eq!(t.c.get_sample_of(&t.vrf, &id_old), old_sample);
+        assert_eq!(
+            t.c.get_sample(&id_new),
+            derive_in_range(&t.env, id_new, &beta(&t.env), 1_000_000)
+        );
+    }
+
+    #[test]
+    fn refund_drops_the_pending_sample_even_if_someone_else_already_refunded() {
+        let t = setup();
+        let a = t.c.request_sample(&t.admin, &10);
+        let b = t.c.request_sample(&t.admin, &10);
+        assert_eq!(t.c.pending_samples(), 2);
+        t.c.refund_sample(&t.admin, &a);
+        // `b` was refunded directly on the VRF contract by a third party.
+        MockVrfClient::new(&t.env, &t.vrf).timeout_refund(&b);
+        t.c.refund_sample(&t.admin, &b);
+        assert_eq!(t.c.pending_samples(), 0);
+        // A refunded sample can never be delivered afterwards.
+        assert!(t.c.try_on_vrf(&a, &beta(&t.env), &beta(&t.env)).is_err());
+        // Refunding twice does not push the counter below zero.
+        t.c.refund_sample(&t.admin, &a);
+        assert_eq!(t.c.pending_samples(), 0);
+    }
+
+    #[test]
+    fn only_the_admin_can_change_the_vrf_contract() {
+        let t = setup();
+        let stranger = Address::generate(&t.env);
+        let new_vrf = t.env.register(MockVrf, ());
+        assert!(t.c.try_set_vrf_contract(&stranger, &new_vrf).is_err());
+    }
 
     /// Shared cross-implementation vectors (beta = 0x00..0x1f, request_id = 7),
     /// also asserted by the oracle contract and both SDKs.
