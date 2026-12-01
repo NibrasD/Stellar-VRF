@@ -4,8 +4,9 @@ name: Security scan
 #   - Scout (CoinFabrik): static analysis with detectors written for Soroban.
 #   - cargo-audit (RustSec): known vulnerabilities in the Rust dependencies.
 # The reports are shown in the run summary and uploaded as an artifact.
-# Scout findings do not fail the run: each one is triaged in
-# docs/SECURITY_REVIEW_V2.md ("Automated tools"). cargo-audit does fail it.
+# Both contracts are clean in Scout, so any Scout finding fails the run, and
+# so does any RustSec vulnerability that is not listed, with its reason, in
+# the crate's .cargo/audit.toml.
 
 on:
   pull_request:
@@ -32,6 +33,16 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           cargo +stable install --locked cargo-scout-audit
+      # Scout builds its detectors with dylint, whose build script clones
+      # rust-lang/rust-clippy and checks out a branch named `master`. That
+      # repository's branch is now `main`, so the build fails ("revspec
+      # 'master' not found"). Until Scout/dylint is fixed upstream, give it a
+      # local mirror whose checked-out branch is called `master`.
+      - name: Work around the rust-clippy branch rename
+        run: |
+          git clone --quiet https://github.com/rust-lang/rust-clippy "$RUNNER_TEMP/rust-clippy"
+          git -C "$RUNNER_TEMP/rust-clippy" checkout --quiet -B master
+          git config --global url."file://$RUNNER_TEMP/rust-clippy".insteadOf https://github.com/rust-lang/rust-clippy
       - name: Run Scout on the VRF contract
         working-directory: soroban-contract
         run: |
@@ -39,6 +50,9 @@ jobs:
           cargo +stable scout-audit --output-format md --output-path "$RUNNER_TEMP/scout-vrf-contract.md" 2>&1 | tee "$RUNNER_TEMP/scout-vrf-contract.log"
           echo "scout exit code: ${PIPESTATUS[0]}"
           test -s "$RUNNER_TEMP/scout-vrf-contract.md" || { echo "::error::Scout produced no report for the VRF contract"; exit 1; }
+          # The summary row reads: | crate | Analyzed | critical | medium | minor | enhancement |
+          grep -Eq '\| *Analyzed *\| *0 *\| *0 *\| *0 *\| *0 *\|' "$RUNNER_TEMP/scout-vrf-contract.md" \
+            || { echo "::error::Scout reported findings for the VRF contract (see the report)"; exit 1; }
       - name: Run Scout on the consumer example
         working-directory: consumer-example
         run: |
@@ -46,6 +60,9 @@ jobs:
           cargo +stable scout-audit --output-format md --output-path "$RUNNER_TEMP/scout-consumer-example.md" 2>&1 | tee "$RUNNER_TEMP/scout-consumer-example.log"
           echo "scout exit code: ${PIPESTATUS[0]}"
           test -s "$RUNNER_TEMP/scout-consumer-example.md" || { echo "::error::Scout produced no report for the consumer example"; exit 1; }
+          # The summary row reads: | crate | Analyzed | critical | medium | minor | enhancement |
+          grep -Eq '\| *Analyzed *\| *0 *\| *0 *\| *0 *\| *0 *\|' "$RUNNER_TEMP/scout-consumer-example.md" \
+            || { echo "::error::Scout reported findings for the consumer example (see the report)"; exit 1; }
       - name: Reports
         if: always()
         run: |
@@ -73,6 +90,22 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           cargo +stable install --locked cargo-audit
+      # The advisories ignored in .cargo/audit.toml are justified by "host/test
+      # only". Prove it: the crates must be absent from what is compiled into
+      # each contract's WASM.
+      - name: Ignored advisories are not in the contract WASM
+        run: |
+          rustup target add wasm32v1-none
+          fail=0
+          for d in soroban-contract consumer-example; do
+            tree=$(cd "$d" && cargo tree --target wasm32v1-none -e normal --prefix none | sort -u)
+            for crate in crypto-bigint curve25519-dalek; do
+              if echo "$tree" | grep -q "^$crate "; then
+                echo "::error::$crate is compiled into the $d WASM: its advisory may no longer be ignored"; fail=1
+              fi
+            done
+          done
+          exit $fail
       - name: Audit every Rust lockfile
         run: |
           fail=0

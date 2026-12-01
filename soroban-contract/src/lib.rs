@@ -1,7 +1,6 @@
 #![no_std]
 #![allow(unknown_lints)]
 #![allow(deprecated)]
-#![allow(dos_unexpected_revert_with_storage)]
 
 //! Stellar-VRF V2 oracle contract.
 //!
@@ -33,8 +32,8 @@ pub mod testkeys;
 use soroban_sdk::crypto::bls12_381::{Bls12381G1Affine, Bls12381G2Affine};
 use soroban_sdk::xdr::ToXdr;
 use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, panic_with_error, symbol_short, Address,
-    Bytes, BytesN, Env, IntoVal, Symbol, Val, Vec,
+    contract, contracterror, contractimpl, contracttype, panic_with_error, symbol_short, vec,
+    Address, Bytes, BytesN, Env, IntoVal, Symbol, Val, Vec,
 };
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -189,6 +188,8 @@ pub struct BlsVrfProof {
 #[repr(u32)]
 pub enum Error {
     // ── Roles and construction ───────────────────────────────
+    /// Reserved (not returned): admin functions take no admin argument; a
+    /// call without the stored admin's authorization fails authorization.
     NotAdmin = 1001,
     /// The admin and the operator must be different addresses.
     AdminIsOperator = 1002,
@@ -589,10 +590,12 @@ impl VRFOracleContract {
             .persistent()
             .remove(&DataKey::CallbackContract(request_id));
 
-        let mut args = Vec::<Val>::new(&env);
-        args.push_back(request_id.into_val(&env));
-        args.push_back(proof.beta_output.into_val(&env));
-        args.push_back(proof.alpha_seed.into_val(&env));
+        let args: Vec<Val> = vec![
+            &env,
+            request_id.into_val(&env),
+            proof.beta_output.into_val(&env),
+            proof.alpha_seed.into_val(&env),
+        ];
         env.invoke_contract::<Val>(&callback_contract, &Symbol::new(&env, "on_vrf"), args);
 
         env.events().publish(
@@ -664,12 +667,11 @@ impl VRFOracleContract {
     /// fixed for the life of the contract.
     pub fn propose_key_rotation(
         env: Env,
-        admin: Address,
         new_oracle_pk: BytesN<192>,
         new_oracle_address: Address,
         bls_pop_signature: BytesN<96>,
     ) {
-        require_admin(&env, &admin);
+        let admin = require_admin(&env);
 
         let existing: Option<PendingRotation> = env
             .storage()
@@ -745,8 +747,8 @@ impl VRFOracleContract {
     /// Execute a pending key rotation after the timelock. The previous epoch
     /// becomes `Superseded` (a `Revoked` epoch stays `Revoked`); its pending
     /// requests are still fulfilled with its own keys.
-    pub fn execute_key_rotation(env: Env, admin: Address) {
-        require_admin(&env, &admin);
+    pub fn execute_key_rotation(env: Env) {
+        let admin = require_admin(&env);
 
         let pending: PendingRotation = env
             .storage()
@@ -790,8 +792,8 @@ impl VRFOracleContract {
         );
     }
 
-    pub fn cancel_key_rotation(env: Env, admin: Address) {
-        require_admin(&env, &admin);
+    pub fn cancel_key_rotation(env: Env) {
+        require_admin(&env);
         let pending: PendingRotation = env
             .storage()
             .instance()
@@ -816,8 +818,8 @@ impl VRFOracleContract {
     /// authorized by the admin and by the new operator, does not depend on the
     /// revoked key, and is the fastest way back to service. Cancel it with
     /// [`Self::cancel_key_rotation`] if the new keys are suspect too.
-    pub fn revoke_epoch(env: Env, admin: Address, epoch_id: u32) {
-        require_admin(&env, &admin);
+    pub fn revoke_epoch(env: Env, epoch_id: u32) {
+        require_admin(&env);
 
         let mut epoch = load_epoch(&env, epoch_id);
         if epoch.status == EpochStatus::Revoked {
@@ -843,8 +845,8 @@ impl VRFOracleContract {
     /// construction. It takes effect only when executed after the admin
     /// timelock, and only for requests made after that: every open request
     /// keeps the amount it escrowed. A fee change cannot affect any result.
-    pub fn propose_fee_change(env: Env, admin: Address, new_fee_amount: i128) {
-        require_admin(&env, &admin);
+    pub fn propose_fee_change(env: Env, new_fee_amount: i128) {
+        require_admin(&env);
 
         let existing: Option<PendingFeeChange> = env
             .storage()
@@ -881,8 +883,8 @@ impl VRFOracleContract {
         );
     }
 
-    pub fn execute_fee_change(env: Env, admin: Address) {
-        require_admin(&env, &admin);
+    pub fn execute_fee_change(env: Env) {
+        require_admin(&env);
 
         let pending: PendingFeeChange = env
             .storage()
@@ -909,8 +911,8 @@ impl VRFOracleContract {
         );
     }
 
-    pub fn cancel_fee_change(env: Env, admin: Address) {
-        require_admin(&env, &admin);
+    pub fn cancel_fee_change(env: Env) {
+        require_admin(&env);
         let pending: PendingFeeChange = env
             .storage()
             .instance()
@@ -928,8 +930,8 @@ impl VRFOracleContract {
     // GOVERNANCE: ADMIN TRANSFER
     // ─────────────────────────────────────────────────────────────────────────
 
-    pub fn propose_admin_transfer(env: Env, admin: Address, new_admin: Address) {
-        require_admin(&env, &admin);
+    pub fn propose_admin_transfer(env: Env, new_admin: Address) {
+        require_admin(&env);
 
         let existing: Option<PendingAdminTransfer> = env
             .storage()
@@ -966,8 +968,8 @@ impl VRFOracleContract {
         );
     }
 
-    pub fn execute_admin_transfer(env: Env, admin: Address) {
-        require_admin(&env, &admin);
+    pub fn execute_admin_transfer(env: Env) {
+        let admin = require_admin(&env);
 
         let pending: PendingAdminTransfer = env
             .storage()
@@ -997,8 +999,8 @@ impl VRFOracleContract {
         );
     }
 
-    pub fn cancel_admin_transfer(env: Env, admin: Address) {
-        require_admin(&env, &admin);
+    pub fn cancel_admin_transfer(env: Env) {
+        require_admin(&env);
         let pending: PendingAdminTransfer = env
             .storage()
             .instance()
@@ -1298,12 +1300,12 @@ fn flag(env: &Env, key: &DataKey) -> bool {
     env.storage().persistent().get(key).unwrap_or(false)
 }
 
-fn require_admin(env: &Env, admin: &Address) {
-    let stored_admin: Address = inst_get(env, &DataKey::Admin);
-    if *admin != stored_admin {
-        panic_with_error!(env, Error::NotAdmin);
-    }
+/// Require the authorization of the stored admin, and return its address.
+/// The admin is always read from storage, never taken from the caller.
+fn require_admin(env: &Env) -> Address {
+    let admin: Address = inst_get(env, &DataKey::Admin);
     admin.require_auth();
+    admin
 }
 
 /// Load an epoch and keep its entry alive. Epochs are read on every request and
@@ -1384,10 +1386,12 @@ fn transfer_fee(env: &Env, from: &Address, to: &Address, fee_amount: i128) {
         return;
     }
     let fee_token: Address = inst_get(env, &DataKey::FeeToken);
-    let mut args = Vec::<Val>::new(env);
-    args.push_back(from.into_val(env));
-    args.push_back(to.into_val(env));
-    args.push_back(fee_amount.into_val(env));
+    let args: Vec<Val> = vec![
+        env,
+        from.into_val(env),
+        to.into_val(env),
+        fee_amount.into_val(env),
+    ];
     env.invoke_contract::<Val>(&fee_token, &Symbol::new(env, "transfer"), args);
 }
 
@@ -1420,7 +1424,8 @@ fn compute_current_round(now_ts: u64, genesis: u64, period: u32) -> u64 {
     if now_ts < genesis || period == 0 {
         return 0;
     }
-    (now_ts - genesis) / (period as u64) + 1
+    // `now_ts >= genesis` and `period > 0` were checked above.
+    (now_ts.saturating_sub(genesis) / (period as u64)).saturating_add(1)
 }
 
 fn u64_be_bytes(env: &Env, value: u64) -> Bytes {
@@ -1437,12 +1442,8 @@ fn g2_generator(env: &Env) -> Bls12381G2Affine {
 
 /// `e(sig, G2) == e(h, pk)`, evaluated as one pairing product.
 fn pairing_eq(env: &Env, sig: Bls12381G1Affine, h: Bls12381G1Affine, pk: Bls12381G2Affine) -> bool {
-    let mut g1 = Vec::<Bls12381G1Affine>::new(env);
-    g1.push_back(sig);
-    g1.push_back(-h);
-    let mut g2 = Vec::<Bls12381G2Affine>::new(env);
-    g2.push_back(g2_generator(env));
-    g2.push_back(pk);
+    let g1: Vec<Bls12381G1Affine> = vec![env, sig, -h];
+    let g2: Vec<Bls12381G2Affine> = vec![env, g2_generator(env), pk];
     env.crypto().bls12_381().pairing_check(g1, g2)
 }
 
@@ -1518,13 +1519,21 @@ fn derive_prefix(env: &Env, tag: u8, request_id: u64) -> Bytes {
 /// sampling over its two 128-bit halves. Requires `max >= 2`. `None` if both
 /// halves are rejected (probability below 2^-128).
 pub(crate) fn reduce_uniform(hash: &[u8; 32], max: u64) -> Option<u64> {
+    if max == 0 {
+        return None;
+    }
     let max128 = max as u128;
-    let rem = (u128::MAX - max128 + 1) % max128;
-    let mut c = [0u8; 16];
-    for half in 0..2 {
-        c.copy_from_slice(&hash[half * 16..half * 16 + 16]);
+    // 2^128 mod max, written so that no step can overflow:
+    // (2^128 - 1) mod max, plus one, mod max.
+    let rem = (u128::MAX % max128).wrapping_add(1) % max128;
+    // The largest multiple of `max` that fits is 2^128 - rem; candidates at or
+    // above it are rejected.
+    let limit = u128::MAX.wrapping_sub(rem);
+    for half in hash.chunks_exact(16) {
+        let mut c = [0u8; 16];
+        c.copy_from_slice(half);
         let candidate = u128::from_be_bytes(c);
-        if rem == 0 || candidate <= u128::MAX - rem {
+        if rem == 0 || candidate <= limit {
             return Some((candidate % max128) as u64);
         }
     }

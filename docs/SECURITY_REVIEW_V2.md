@@ -251,6 +251,7 @@ them:
 | R-4 | Revoking the active epoch cancelled a pending rotation, forcing a full new timelock of downtime even when a rotation was minutes from executable. | The pending rotation is kept; the admin can still cancel it |
 | R-5 | A callback request from an account (not a contract) could never be delivered and blocked `cleanup_proof` forever. | `request_with_callback` refuses a non-contract requester; `CallbackNotContract`. The JS SDK no longer offers a callback option |
 | R-6 | One path (`reduce_uniform`, probability < 2^-128) still trapped without a numbered error. | `DerivationFailed` |
+| R-7 | (From Scout.) Governance functions took a redundant `admin` argument. | Removed: the admin is read from storage and must authorize the call. `NotAdmin` (1001) is kept as a reserved number and no longer returned |
 
 Also checked against the Soroban host source (soroban-env-host 26.1.3,
 `crypto/bls12_381.rs`): a G1/G2 point has exactly one accepted encoding (the
@@ -260,12 +261,39 @@ pairing check verifies curve and subgroup membership of every input. So the
 bytes of `gamma` and of the drand signature are unique, and `beta` and `alpha`,
 which hash those bytes, cannot be varied by re-encoding a point.
 
-Automated tools:
+Automated tools, run in CI by `security-scan.yml` on every change to the
+contracts, weekly, and on demand:
 
-- **Scout** (CoinFabrik's static analyzer with Soroban detectors) and
-  **cargo-audit** (RustSec advisories) run in CI (`security-scan.yml`): on
-  every change to the contracts, weekly, and on demand. Their findings are
-  triaged below.
+**Scout** (CoinFabrik's open-source static analyzer with detectors written for
+Soroban), version 0.3.17. First run on the VRF contract: 17 findings, all
+resolved, so the run now fails on any finding.
+
+| Detector | Count | What it was | Resolution |
+|---|---|---|---|
+| Integer overflow or underflow | 4 | `compute_current_round` and `reduce_uniform`. Each was guarded by an earlier check, and the release profile traps on overflow instead of wrapping. | Rewritten so that no step can overflow (`saturating_*`, `2^128 mod max` computed without `+ 1` on `u128::MAX`); the shared derivation vectors still pass |
+| Unnecessary admin parameter | 10 | Every governance function took an `admin` argument and compared it with the stored admin before requiring its authorization. Not a vulnerability; a redundant argument. | R-7: the functions take no admin argument and read the admin from storage (`test_admin_functions_need_the_stored_admins_authorization`) |
+| DoS, unexpected revert with storage | 3 | `push_back` on short in-memory argument vectors (2–3 elements), which the detector cannot tell from an unbounded stored vector. A crate-wide `allow` had been hiding this detector. | Vectors built with `vec![…]`; the `allow` is removed |
+
+Consumer example: 2 integer-overflow findings (rewritten the same way) and 2
+"emit an event when storage changes" suggestions (events added). Both
+contracts now report zero findings.
+
+Scout itself could not be built at first: its dependency dylint clones
+`rust-lang/rust-clippy` and checks out a branch `master`, which was renamed
+to `main`. The workflow gives it a local mirror with that branch name.
+
+**cargo-audit** (RustSec advisory database):
+
+- Rust SDK lockfile: 8 advisories in TLS/HTTP dependencies (`rustls`,
+  `rustls-webpki`, `tokio`, `url`, `rustix`), fixed by updating the lockfile.
+- Contract and consumer example: 2 advisories (`crypto-bigint` 0.5 timing
+  variability, `curve25519-dalek` 4 AVX-512 backend bug). Both crates come in
+  only through `soroban-env-host`, the host the tests run the contract in.
+  They are not compiled into the contract WASM, which the workflow verifies
+  with `cargo tree --target wasm32v1-none -e normal` before it accepts the
+  ignore entries in `.cargo/audit.toml`. No compatible fixed version exists.
+- Informational notices (unmaintained `paste`, `chrono`; `heapless` 0.8 data
+  structures that `stellar-strkey` does not use): no action.
 - What these do not replace: a review by people who did not write the code.
   The Stellar Development Foundation's Soroban Audit Bank funds audits by
   professional firms for projects with a Stellar Community Fund award (a 5%
@@ -435,19 +463,24 @@ cleaned-up requests.
 Not run on Testnet: executing a fee change (the timelock is at least 12 h); it
 is covered by the unit tests above.
 
-Build with the second-pass fixes (R-1 … R-6), same 2-of-3 multisig admin
-(`CBDBMCQBUZVAIV7TM2ZCE2P52YB4Y2GXFO2BIDZWB2SVUYYR3W6BCNWV`, WASM
-`2694f3fb…61cd97`, 2026-12-01):
+Build with the second-pass fixes (R-1 … R-7), same 2-of-3 multisig admin
+(`CBMC2WVZUKLXP2NJU7DF2TAJ5UOF3CRMGDIU2M2OOWFHQGT67CHQEFZP`, WASM
+`2ea300f1…7762aa`, 2026-12-01). This is the build Scout reports clean.
 
 | Check | Result |
 |---|---|
 | Deploy tool with `ROUND_OFFSET=201` | refused before any transaction |
-| Deploy with two signers | `3e62e456f1be4f2e35628151e8e87019e06c441c9d83ddf73ceb9ca51c9f2f31` |
-| Plain request via the JS SDK | fulfilled after 19.8 s; on-chain derivation = SDK offline value |
-| 10 requests at once, worker with 4 channel accounts | all fulfilled 19.5–30.8 s after the burst started |
-| Consumer contract with callback | fulfilled, then delivered in a separate transaction `7d7243074b81258ea33f13db73c7b40f0c4eb3587db66a94cfadc92e2b812189`; consumer stored its sample |
-| Key rotation proposed (two signers) | `8f619fdf1f813462dff2df3f0c81e7bfb936072b4f56e405aca24ac93e9daecc` |
-| Fee change proposed (two signers) | `20d355d842804889a29eb6ae8ef5562e696ed4158d42e3c2165210155d376a57` |
+| Deploy with two signers | `b66d1873696209007d5f2bab5d210ebe3efa517d1cdd6500e3f0cc607c805daa` |
+| Plain request via the JS SDK | fulfilled after 19.6 s; on-chain derivation = SDK offline value |
+| 10 requests at once, worker with 4 channel accounts | all fulfilled within 31 s of the burst starting; no error in the worker log |
+| Consumer contract with callback | fulfilled, then delivered in a separate transaction `71e36ad01060930fd7a35a6002a483adc0e9813219b3f59cfd1e92f5e31a2db8`; consumer stored its sample |
+| Governance call with one signer (no admin argument any more) | rejected (`tx_bad_auth`) |
+| Key rotation proposed (two signers) | `4531688993c62b8fb61f00306a55b6a34a766572511576cc9b8f3c2252402029`; execute before the timelock refused (`TimelockNotElapsed` #1072) |
+| Fee change proposed (two signers) | `0249f1c3d445b4b7e218be5da6b04ab75714e5700f509927a6f518d48f72eee7`; execute before the timelock refused (#1072) |
+| Monitor | alerts for the pending rotation and the pending fee change; channel balances read |
+
+Executing the rotation (4 h timelock) and the fee change (12 h) on this
+deployment is scheduled; the results are appended below when they are in.
 
 ## What would still be worth an outside look
 
