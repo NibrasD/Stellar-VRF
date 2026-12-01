@@ -9,17 +9,21 @@ on-chain randomness for Stellar/Soroban.
 
 Randomness is produced from the [drand](https://drand.love) quicknet beacon and
 proven with a **BLS12-381 pairing check executed on-chain**, so every result is
-independently auditable. Each request is bound to a *future* drand round, so with
-the registered keys unchanged the oracle can neither predict nor bias the output.
+independently auditable.
 
-> **Trust assumption:** the oracle account can rotate the oracle and drand keys
-> (`rotate_oracle_keys` / `rotate_drand_pk`), and `fulfill()` verifies against the
-> keys registered *at fulfillment time*. Whoever controls that account can therefore
-> bias outputs. Watch for `rotate_ok` / `rotate_dk` events. See
-> [THREAT_MODEL.md](https://github.com/NibrasD/Stellar-VRF/blob/main/docs/THREAT_MODEL.md).
+> **What is guaranteed:** no one can choose or change a result — not the oracle
+> operator, not the contract admin, not the requester. A request is bound, when it
+> is made, to the oracle key active at that moment and to a drand round published
+> 9–12 seconds later; the drand key is fixed and the contract code is immutable.
+> **What is not:** the operator can fail to answer. The request is then refundable
+> after 5 minutes, and your application must cancel the draw instead of requesting
+> again. See the
+> [security model](https://github.com/NibrasD/Stellar-VRF/blob/main/docs/V2_SECURITY_MODEL.md).
 
-**Live on Stellar Mainnet:**
-[`CAW6KECQMHRTX2GS3JVHWBMOB5JNNOHNOCE635RQS4SWJ72YF56EUPRX`](https://stellar.expert/explorer/public/contract/CAW6KECQMHRTX2GS3JVHWBMOB5JNNOHNOCE635RQS4SWJ72YF56EUPRX)
+**SDK 3.x is for the V2 contract.** Mainnet contract id:
+`CONTRACT_ID_AFTER_MAINNET_DEPLOYMENT` (the current address is always in the
+[repository README](https://github.com/NibrasD/Stellar-VRF#deployments)).
+SDK 2.x is for the earlier V1 contract and does not work with V2.
 
 - 🔬 [Interactive Playground](https://nibrasd.github.io/Stellar-VRF/playground/)
 - 📊 [Live Dashboard](https://nibrasd.github.io/Stellar-VRF/dashboard/)
@@ -29,7 +33,8 @@ the registered keys unchanged the oracle can neither predict nor bias the output
 ## Requirements
 
 - **Node.js ≥ 22.12.0** (required by `@stellar/stellar-sdk` v17)
-- A funded Stellar account to pay transaction fees (~0.13 XLM per fulfillment)
+- A funded Stellar account: a request pays the contract's fee (`getFee()`, 0.2 XLM at
+  launch) plus the network fee
 
 ## Installation
 
@@ -48,10 +53,15 @@ Your dApp ──request()──▶ VRF Contract ◀──fulfill()── Oracle
                    ✓ random output recorded on-chain
 ```
 
-1. You call `request()` with arbitrary context bytes.
-2. The oracle waits for a **future** drand round, then builds a BLS12-381 VRF proof.
-3. The contract verifies the proof on-chain and stores the output.
+1. You call `request()` with arbitrary context bytes. The request is bound to the
+   oracle's current key and to a **future** drand round.
+2. The oracle waits for that round, then builds a BLS12-381 VRF proof.
+3. The contract verifies the proof on-chain and stores the output. This must happen
+   within 5 minutes; after that the request can only be refunded.
 4. You read the result, or derive a number in any range.
+
+Request ids are 64-bit numbers derived from the requester and its own counter. They
+are **not sequential**: always keep them as `bigint`.
 
 ## Quick Start
 
@@ -60,7 +70,7 @@ import { VrfClient, Networks } from "stellar-vrf-sdk";
 import { Keypair } from "@stellar/stellar-sdk";
 
 const client = new VrfClient({
-  contractId: "CAW6KECQMHRTX2GS3JVHWBMOB5JNNOHNOCE635RQS4SWJ72YF56EUPRX",
+  contractId: "CONTRACT_ID_AFTER_MAINNET_DEPLOYMENT",
   rpcUrl: "https://mainnet.sorobanrpc.com",
   networkPassphrase: Networks.PUBLIC,
   // Server-side only: load the key from your secret store / environment.
@@ -73,7 +83,7 @@ const context = new TextEncoder().encode("my-game-round-42");
 const requestId = await client.request(context);
 console.log("Request ID:", requestId);
 
-// Wait for fulfillment (up to 120 seconds)
+// Wait for fulfillment (typically 10–30 seconds)
 const proof = await client.waitForFulfillment(requestId, 120_000);
 console.log("Random output:", Buffer.from(proof.betaOutput).toString("hex"));
 
@@ -106,26 +116,39 @@ console.log("Random roll:", roll);
 | `deriveRandomInRange(requestId, min, max)` | `Promise<bigint>` | Exactly uniform random number in inclusive range `[min, max]` (contract `derive_random_in_range`) |
 | `deriveRangeForDomain(requestId, domain, min, max)` | `Promise<bigint>` | Same, with a short domain separator (≤ 64 bytes) for several independent draws. **The domain must be fixed before fulfillment**: a constant, never a user-chosen value |
 | `getBeta(requestId)` | `Promise<Uint8Array>` | The verified 32-byte output. Kept after `cleanup_proof()` |
+| `isRefunded(requestId)` | `Promise<boolean>` | Whether the request was refunded (it then has no result) |
+| `timeoutRefund(requestId)` | `Promise<string>` | Refund an unfulfilled request after the 5-minute window (requester; anyone after 24 h) |
+| `emergencyRefund(requestId)` | `Promise<string>` | Refund an unfulfilled request whose key epoch was revoked (anyone) |
+| `deliver(requestId)` | `Promise<string>` | Run the registered `on_vrf` callback of a fulfilled request (anyone; retryable) |
+| `pendingCallback(requestId)` | `Promise<string \| null>` | The callback still waiting for `deliver()` |
+| `getRequestEpoch(requestId)` | `Promise<number>` | The key epoch the request is bound to |
+| `getFee()` | `Promise<{ token, amount }>` | The fee a new request pays |
+| `getMaxFee()` | `Promise<bigint>` | The highest fee the admin can ever set |
+| `pendingFeeChange()` | `Promise<{ newFeeAmount, executeAfterLedger } \| null>` | A proposed fee change that has not taken effect yet |
 
 > ⚠ **Domains must be committed before fulfillment.** `deriveRangeForDomain` /
 > `deriveRangeForDomainFromBeta` work after the result is public, so a domain chosen
 > afterwards can be ground (try `A`, `B`, `C`, keep the best). If the value must be fair,
 > the domain has to be a constant or a value stored before `request()`.
 
-> **2.0 breaking change:** the `context` argument of `deriveRandomInRange` is
-> gone. Choosing it after the result was public let a caller grind outputs.
-> SDK 2.x matches the current deployment (Mainnet `CAW6KECQ…UPRX`). SDK 1.0.x only
-> works with the legacy instance `CBTCC5QL…`: its `deriveRandomInRange` sends a
-> `context` argument the current contract rejects.
+> **3.0 (V2 contract):** request ids are no longer sequential; the proof has no
+> `publicKey` (the key is the one of the request's epoch, `getRequestEpoch`); a
+> callback runs in a separate `deliver()` transaction; contract refusals are
+> `VrfContractError`s with a name and a number.
 
 ### `requestWithCallback`
 
 ```typescript
 const requestId = await client.request(context, {
-  callbackContract: "C...",  // your consumer contract
-  callbackFn: "on_vrf",      // callback function name
+  callbackContract: "C...",  // must be the requester itself
+  callbackFn: "on_vrf",      // must be "on_vrf"
 });
 ```
+
+The callback contract must be the requester, so this form is for a contract that
+requests for itself; from a contract, call `request_with_callback` directly (see
+[`consumer-example`](https://github.com/NibrasD/Stellar-VRF/tree/main/consumer-example)).
+`fulfill()` runs no consumer code; `on_vrf` is called by `deliver(requestId)`.
 
 ### Utility Functions
 
@@ -152,26 +175,23 @@ Networks.TESTNET  // "Test SDF Network ; September 2015"
 Networks.PUBLIC   // "Public Global Stellar Network ; September 2015"
 ```
 
-> **v1.0.0 note:** use `Networks.PUBLIC` for mainnet. A `Networks.MAINNET` alias is
-> added in v1.0.1.
-
 ## Independently verifying a result
 
-You don't have to trust the oracle to have *computed* the result correctly: the contract
-checked the proof on-chain, and you can re-check it. You do still trust the oracle account
-not to rotate keys to bias outputs (see the trust assumption at the top). The proof stays in
-contract storage until `cleanup_proof()` removes it or storage TTL archives it, and it is
-always recoverable from the `fulfill` transaction:
+The contract checked the proof on-chain, and you can re-check it. The proof stays in
+contract storage until `cleanup_proof()` removes it or storage TTL archives it, and it
+is always recoverable from the `fulfill` transaction:
 
 ```typescript
 const proof = await client.getProof(requestId);
+const epoch = await client.getRequestEpoch(requestId);
 
-// alpha = sha256(request_id ‖ context ‖ drand_round ‖ sha256(drand_signature))
-// beta  = sha256(BETA_DOMAIN ‖ gamma)
-// The contract already checked e(gamma, G2) == e(H(alpha), PK) on-chain.
+// alpha = sha256("STELLAR_VRF_ALPHA_V2" ‖ contract ‖ request_id ‖ context ‖
+//                drand_round ‖ sha256(drand_signature) ‖ epoch_id)
+// beta  = sha256("VREP_BETA_V1" ‖ gamma)
+// The contract checked e(gamma, G2) == e(H(alpha), PK_epoch) on-chain, where
+// PK_epoch is the oracle key of the epoch the request was bound to.
 console.log(proof.drandRound);      // which drand beacon was used
 console.log(proof.gammaPoint);      // G1 VRF output point
-console.log(proof.publicKey);       // oracle's G2 public key
 ```
 
 Cross-check the beacon yourself against the public drand API:
@@ -182,46 +202,72 @@ https://api.drand.sh/52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c8
 
 ## Error handling
 
+Every refusal by the contract is a `VrfContractError` with the error's name, its
+number (`Error(Contract, #N)` on-chain) and an explanation:
+
 ```typescript
+import { VrfContractError } from "stellar-vrf-sdk";
+
 try {
-  const requestId = await client.request(context);
-  const proof = await client.waitForFulfillment(requestId, 120_000);
-} catch (err) {
-  // waitForFulfillment throws on timeout — the request stays valid on-chain and
-  // can still be polled later with isFulfilled()/getProof().
-  console.error(err.message);
+  await client.timeoutRefund(requestId);
+} catch (e) {
+  if (e instanceof VrfContractError) {
+    console.log(e.errorName, e.code);   // "TimeoutNotReached" 1060
+    console.log(e.message);             // "...still inside its fulfillment window..."
+  }
 }
 ```
 
-Common contract-side rejections (surfaced as transaction failures):
+| Name | # | Meaning |
+|---|---|---|
+| `RequestNotFound` | 1030 | No request with this id |
+| `AlreadyFulfilled` | 1031 | The request is already fulfilled |
+| `AlreadyRefunded` | 1032 | The request was refunded; it has no result |
+| `NotFulfilled` | 1033 | Not fulfilled yet |
+| `FulfillmentWindowClosed` | 1042 | Past the 5-minute deadline; only a refund is possible |
+| `NoPendingCallback` | 1050 | No callback is waiting for `deliver()` |
+| `ProofNotFound` | 1051 | Fulfilled, but the proof was removed by `cleanup_proof` (`getBeta` still works) |
+| `TimeoutNotReached` | 1060 | Still inside the fulfillment window; not refundable yet |
+| `EpochNotActive` | 1023 | The oracle's key epoch is revoked; no new requests until a rotation |
+| `ContextTooLong` | 1022 | Context longer than 1024 bytes |
 
-| Message | Meaning |
-|---|---|
-| `already fulfilled` | This request ID was already answered |
-| `oracle key mismatch` | Proof signed by a non-current oracle key |
-| `drand round mismatch` | Proof round differs from the round locked at request time |
-| `drand signature verification failed` | Beacon signature failed the BLS check |
-| `context exceeds maximum length` | Context exceeded `MAX_CONTEXT_LEN` (1024 bytes) |
+The full table is exported as `VRF_CONTRACT_ERRORS`. A `VrfContractError` whose
+`errorName` is `null` carries a number that is not one of the VRF contract's: it comes
+from a contract the VRF contract called, usually the fee token (not enough balance
+for the fee) or a consumer's `on_vrf`.
 
-## Refunds
+## If the oracle does not answer
 
-If the oracle never answers, the requester can reclaim escrowed fees after the
-timeout window (`timeout_rounds`, currently 20 drand rounds) by calling
-`timeout_refund()` on the contract.
+A request can be fulfilled only within 5 minutes (100 drand rounds) of its bound
+round. After that:
+
+```typescript
+try {
+  await client.waitForFulfillment(requestId, 330_000);
+} catch {
+  await client.timeoutRefund(requestId);   // the fee comes back to the requester
+  // cancel the draw in your application
+}
+```
+
+**Never request new randomness for the same event after a refund.** Whoever withheld
+the first result would get a second roll. Cancel or void the event instead.
 
 ## Security notes
 
 - Your secret key is used **locally** to sign transactions; it is never transmitted.
-- Randomness is bound to a *future* drand round, so the oracle cannot pick a
-  favourable output.
-- Fulfillment is idempotent — a request can only ever be fulfilled once.
-- See the [threat model](https://github.com/NibrasD/Stellar-VRF/blob/main/docs/THREAT_MODEL.md).
+- A request is bound to a *future* drand round and to a fixed oracle key, so there is
+  exactly one valid output and nobody can pick another.
+- The output is public from `fulfill()` on. Freeze everything the outcome depends on
+  **before** you request.
+- See the [security model](https://github.com/NibrasD/Stellar-VRF/blob/main/docs/V2_SECURITY_MODEL.md)
+  and the internal [security review](https://github.com/NibrasD/Stellar-VRF/blob/main/docs/SECURITY_REVIEW_V2.md)
+  (not an independent audit).
 
 ## Links
 
 - [Repository](https://github.com/NibrasD/Stellar-VRF)
 - [Issues](https://github.com/NibrasD/Stellar-VRF/issues)
-- [Operations guide](https://github.com/NibrasD/Stellar-VRF/blob/main/docs/OPERATIONS.md)
 
 ## License
 

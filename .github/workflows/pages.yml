@@ -8,9 +8,11 @@ name: Deploy to GitHub Pages
 # a branch needs no environment, and works with Pages configured as
 # "Deploy from a branch" (Settings -> Pages -> Source: gh-pages / root).
 
+# Manual only. The pages show the deployed V2 contract, so publishing is a
+# deliberate step of the launch (docs/MAINNET_LAUNCH.md): set the address with
+# scripts/set_contract.sh, commit, then run this workflow. Until then the
+# published site stays as it is.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -38,16 +40,21 @@ jobs:
           # Disable Jekyll so files are served verbatim.
           touch _site/.nojekyll
 
-      - name: Verify the built site is current
+      - name: Verify the built site points at a deployed V2 contract
         run: |
           set -e
-          NEW=CAW6KECQMHRTX2GS3JVHWBMOB5JNNOHNOCE635RQS4SWJ72YF56EUPRX
           fail=0
           for f in _site/dashboard/index.html _site/playground/index.html _site/example-dapp/index.html; do
-            if ! grep -q "$NEW" "$f"; then echo "::error::$f missing current mainnet contract"; fail=1; fi
-            if grep -q "CCN75KEG" "$f"; then echo "::error::$f still contains the OLD contract"; fail=1; fi
+            if ! grep -Eq 'const MAINNET_CONTRACT = "C[A-Z2-7]{55}"; // @@MAINNET_V2_CONTRACT@@' "$f"; then
+              echo "::error::$f has no Mainnet V2 contract address (run scripts/set_contract.sh mainnet C...)"; fail=1
+            fi
+            if grep -q "CAW6KECQMHRTX2GS3JVHWBMOB5JNNOHNOCE635RQS4SWJ72YF56EUPRX" "$f"; then
+              echo "::error::$f still contains the V1 contract"; fail=1
+            fi
             if grep -q "@stellar-vrf/sdk" "$f"; then echo "::error::$f uses the old package name"; fail=1; fi
           done
+          a=$(grep -ho 'const MAINNET_CONTRACT = "[A-Z0-9]*"' _site/*/index.html | sort -u | wc -l)
+          [ "$a" = "1" ] || { echo "::error::the pages disagree on the Mainnet contract address"; fail=1; }
           [ "$fail" -eq 0 ] || exit 1
           echo "site content verified"
 

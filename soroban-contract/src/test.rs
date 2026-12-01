@@ -1674,7 +1674,7 @@ fn test_init_rejects_fee_above_max() {
 /// the worker decode them. The contract is immutable, so they can never change.
 #[test]
 fn test_error_codes_are_stable() {
-    let expected: [(Error, u32); 46] = [
+    let expected: [(Error, u32); 47] = [
         (Error::NotAdmin, 1001),
         (Error::AdminIsOperator, 1002),
         (Error::TimelockBelowMinimum, 1003),
@@ -1704,6 +1704,7 @@ fn test_error_codes_are_stable() {
         (Error::ProofNotFound, 1051),
         (Error::CallbackNotDelivered, 1052),
         (Error::NotRequesterOrOperator, 1053),
+        (Error::ContextRemoved, 1054),
         (Error::TimeoutNotReached, 1060),
         (Error::EpochNotRevoked, 1061),
         (Error::RotationPending, 1070),
@@ -1735,9 +1736,22 @@ fn test_callers_get_the_precise_reason() {
         t.client.try_fulfill(&999, &e1_proof(&t.env)),
         Err(Ok(code(Error::RequestNotFound)))
     );
+    // An id that was never requested is "not found", not "not fulfilled yet".
     assert_eq!(
         t.client.try_get_beta(&999),
-        Err(Ok(code(Error::NotFulfilled)))
+        Err(Ok(code(Error::RequestNotFound)))
+    );
+    assert_eq!(
+        t.client.try_get_proof(&999),
+        Err(Ok(code(Error::RequestNotFound)))
+    );
+    assert_eq!(
+        t.client.try_get_context(&999),
+        Err(Ok(code(Error::RequestNotFound)))
+    );
+    assert_eq!(
+        t.client.try_deliver(&999),
+        Err(Ok(code(Error::RequestNotFound)))
     );
     let id = t.client.request(&ctx(&t.env), &r);
     assert_eq!(
@@ -1746,6 +1760,14 @@ fn test_callers_get_the_precise_reason() {
     );
     assert_eq!(
         t.client.try_deliver(&id),
+        Err(Ok(code(Error::NotFulfilled)))
+    );
+    assert_eq!(
+        t.client.try_get_proof(&id),
+        Err(Ok(code(Error::NotFulfilled)))
+    );
+    assert_eq!(
+        t.client.try_get_beta(&id),
         Err(Ok(code(Error::NotFulfilled)))
     );
     t.client.fulfill(&id, &e1_proof(&t.env));
@@ -1767,6 +1789,12 @@ fn test_callers_get_the_precise_reason() {
         t.client.try_get_proof(&id),
         Err(Ok(code(Error::ProofNotFound)))
     );
+    assert_eq!(
+        t.client.try_get_context(&id),
+        Err(Ok(code(Error::ContextRemoved)))
+    );
+    // The result itself survives the cleanup.
+    assert_eq!(t.client.get_beta(&id), BytesN::from_array(&t.env, &E1_BETA));
 }
 
 #[test]
@@ -1788,6 +1816,15 @@ fn test_late_fulfill_reports_window_closed_and_refund_reports_already_refunded()
     );
     assert_eq!(
         t.client.try_fulfill(&id, &e1_proof(&t.env)),
+        Err(Ok(code(Error::AlreadyRefunded)))
+    );
+    // A refunded request has no result, and says so.
+    assert_eq!(
+        t.client.try_get_beta(&id),
+        Err(Ok(code(Error::AlreadyRefunded)))
+    );
+    assert_eq!(
+        t.client.try_deliver(&id),
         Err(Ok(code(Error::AlreadyRefunded)))
     );
 }

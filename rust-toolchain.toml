@@ -3,7 +3,7 @@
 # CI installs the same version explicitly (dtolnay/rust-toolchain does not read
 # this file) and a CI step fails if the two ever drift apart.
 # Bump deliberately: update this file AND `toolchain:` in .github/workflows/ci.yml,
-# then re-record the release WASM SHA256 in docs/OPERATIONS.md.
+# then re-record the release WASM SHA256 in the release notes (CI prints it in "Release WASM build").
 [toolchain]
 channel = "1.95.0"
 components = ["clippy", "rustfmt"]

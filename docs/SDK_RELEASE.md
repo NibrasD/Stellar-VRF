@@ -184,14 +184,21 @@ For a future release, add a new table like this one instead of editing it.
  
 ## 3.0 Version 3.0.0 (V2 contract) — NOT published
 
-On the `v2/security-epochs` branch both SDKs are versioned **3.0.0**. They
+On `main` both SDKs are versioned **3.0.0**. They
 target the V2 contract only and are breaking against 2.x:
 
 - request ids are no longer sequential (derived from requester + nonce);
 - `VrfProof` has no `publicKey` (the key belongs to the request's epoch);
 - `request` / `fulfill` events carry an epoch id;
-- JS adds `deliver()`, `timeoutRefund()`, `getRequestEpoch()`,
-  `pendingCallback()`.
+- JS adds `deliver()`, `timeoutRefund()`, `emergencyRefund()`,
+  `getRequestEpoch()`, `pendingCallback()`, `getFee()`, `getMaxFee()`,
+  `pendingFeeChange()`;
+- contract refusals are typed: `VrfContractError` (JS) and
+  `VrfError::Contract` (Rust), with the tables `VRF_CONTRACT_ERRORS` /
+  `CONTRACT_ERRORS`.
+
+Before publishing, `scripts/set_contract.sh mainnet C…` writes the Mainnet
+contract id into both SDK READMEs.
 
 Publish 3.0.0 only after the V2 contract is live on Mainnet; 2.x stays the
 SDK for the V1 contract.
