@@ -338,6 +338,7 @@ impl VrfSamplingContract {
         let key = ConsumerKey::SampleResult(vrf_contract, sample_id);
         if env.storage().persistent().has(&key) {
             env.storage().persistent().remove(&key);
+            env.events().publish((symbol_short!("cleanup"),), sample_id);
         }
     }
 
@@ -387,6 +388,8 @@ impl VrfSamplingContract {
                 .persistent()
                 .remove(&ConsumerKey::PendingSample(sample_id));
             add_pending(&env, -1);
+            env.events()
+                .publish((symbol_short!("refunded"),), sample_id);
         }
     }
 
@@ -445,7 +448,8 @@ fn derive_in_range(env: &Env, request_id: u64, beta: &BytesN<32>, max: u64) -> u
         let mut buf = [0u8; 16];
         buf.copy_from_slice(half);
         let c = u128::from_be_bytes(buf);
-        if c <= u128::MAX - rem {
+        // rem < m <= 2^64, so this cannot wrap.
+        if c <= u128::MAX.wrapping_sub(rem) {
             return (c % m) as u64;
         }
     }
@@ -460,7 +464,7 @@ fn pending_count(env: &Env) -> u32 {
 }
 
 fn add_pending(env: &Env, delta: i32) {
-    let next = (pending_count(env) as i64 + delta as i64).max(0) as u32;
+    let next = pending_count(env).saturating_add_signed(delta);
     env.storage()
         .instance()
         .set(&ConsumerKey::PendingCount, &next);

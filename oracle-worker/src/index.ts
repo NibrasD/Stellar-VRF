@@ -19,7 +19,7 @@
  *   5. Standby: watches for leader failure, takes over automatically
  */
 
-import { printConfig, NETWORK_PASSPHRASE } from "./config.js";
+import { printConfig, NETWORK_PASSPHRASE, CHANNEL_KEYPAIRS, CHANNEL_MIN_BALANCE_STROOPS } from "./config.js";
 import {
   createServer,
   startListenerLoop,
@@ -53,6 +53,7 @@ import {
   WORKER_CONCURRENCY,
 } from "./config.js";
 import { KeyedMutex, mapLimit } from "./concurrency.js";
+import { SourcePool } from "./channels.js";
 import { Networks } from "@stellar/stellar-sdk";
 import { generateVrfProof } from "./vrf.js";
 import { selectKeySet } from "./keys.js";
@@ -84,7 +85,7 @@ import {
 import { withRetry, withFulfillRetry, checkDrandLag } from "./retry.js";
 import { DRAND_PERIOD } from "./config.js";
 import { ListenerSupervisor } from "./supervisor.js";
-import { rpc } from "@stellar/stellar-sdk";
+import { rpc, type Keypair } from "@stellar/stellar-sdk";
 import type { VrfRequestEvent } from "./listener.js";
 
 // Track in-flight requests to avoid double-processing
@@ -130,8 +131,60 @@ const sendAttempts = new SendAttemptTracker(sendAttemptOptionsFromEnv());
  */
 const RECONCILE_INTERVAL_MS = parseInt(process.env.RECONCILE_INTERVAL_MS || "120000", 10);
 
-/** Serializes on-chain submissions per signing account (sequence numbers). */
+/** Serializes on-chain submissions per source account (sequence numbers). */
 const accountLocks = new KeyedMutex();
+
+/**
+ * Transaction sources for fulfill(): the operator account plus any channel
+ * accounts (channels.ts). One source carries one fulfillment per ledger.
+ */
+const sourcePool = new SourcePool(CHANNEL_KEYPAIRS);
+
+/**
+ * A channel whose balance is below CHANNEL_MIN_BALANCE_XLM is taken out of
+ * rotation (its sends would fail or drain it); the operator account and the
+ * other channels keep serving. Checked before a channel is used and again on
+ * every reconciliation pass, so a topped-up channel comes back by itself.
+ */
+async function channelUsable(server: rpc.Server, channel: Keypair): Promise<boolean> {
+  const pub = channel.publicKey();
+  try {
+    const balance = BigInt((await server.getAccountEntry(pub)).balance);
+    if (balance >= CHANNEL_MIN_BALANCE_STROOPS) return true;
+    sourcePool.disable(pub, `balance ${formatXlm(balance)} below ${formatXlm(CHANNEL_MIN_BALANCE_STROOPS)}`);
+    log.warn(`Channel ${pub} is below its minimum balance (${formatXlm(balance)}): not used until it is topped up.`);
+  } catch (err) {
+    sourcePool.disable(pub, "account not readable");
+    log.warn(`Channel ${pub} could not be read (${err instanceof Error ? err.message : err}): not used for now.`);
+  }
+  return false;
+}
+
+async function recheckDisabledChannels(server: rpc.Server): Promise<void> {
+  for (const pub of [...sourcePool.disabledChannels().keys()]) {
+    try {
+      const balance = BigInt((await server.getAccountEntry(pub)).balance);
+      if (balance >= CHANNEL_MIN_BALANCE_STROOPS) {
+        sourcePool.enable(pub);
+        log.info(`Channel ${pub} is funded again (${formatXlm(balance)}): back in rotation.`);
+      }
+    } catch {
+      // still unreadable: stays disabled
+    }
+  }
+}
+
+/** Run `fn` with one free transaction source: a usable channel, or the operator (`signer`) itself. */
+async function withSource<T>(server: rpc.Server, signer: Keypair, fn: (source: Keypair) => Promise<T>): Promise<T> {
+  for (;;) {
+    const done = await sourcePool.run(async (slot) => {
+      if (slot !== null && !(await channelUsable(server, slot))) return { retry: true as const };
+      const source = slot ?? signer;
+      return { retry: false as const, value: await accountLocks.run(source.publicKey(), () => fn(source)) };
+    });
+    if (!done.retry) return done.value;
+  }
+}
 
 /**
  * The contract rejects fulfill() once the current drand round is past
@@ -316,7 +369,7 @@ async function handleRequest(event: VrfRequestEvent): Promise<void> {
     const sendFunding = funding;
     // One submission at a time per signing account. Re-check the window once
     // the lock is held: the request may have waited behind others.
-    const txHash = await accountLocks.run(keys.stellar.publicKey(), () => {
+    const txHash = await withSource(server, keys.stellar, (source) => {
       if (fulfillWindowClosed(event.requiredRound)) {
         throw new FulfillTerminalError(
           `request ${event.requestId} passed its fulfillment window while queued`,
@@ -348,7 +401,7 @@ async function handleRequest(event: VrfRequestEvent): Promise<void> {
               ? (outcome, tx) => feeGuard.settleSend(reservation, outcome, tx)
               : undefined,
           };
-        })
+        }, source)
       );
     });
     sendAttempts.clear(event.requestId);
@@ -434,6 +487,7 @@ async function reconcile(server: rpc.Server, isCurrent: () => boolean): Promise<
       log.warn(`Fee guard: could not resolve pending sends (${err instanceof Error ? err.message : err}).`);
     }
   }
+  await recheckDisabledChannels(server);
   const pending = await findPendingRequests(server);
   await mapLimit(pending, WORKER_CONCURRENCY, async (p) => {
     if (!isCurrent()) return;

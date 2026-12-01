@@ -16,9 +16,9 @@ use crate::{
 };
 use soroban_sdk::crypto::bls12_381::{Bls12381Fr, Bls12381G2Affine};
 use soroban_sdk::testutils::storage::Persistent as _;
-use soroban_sdk::testutils::{Address as _, Events as _, Ledger as _};
+use soroban_sdk::testutils::{Address as _, Events as _, Ledger as _, MockAuth, MockAuthInvoke};
 use soroban_sdk::token::{StellarAssetClient, TokenClient};
-use soroban_sdk::{Address, Bytes, BytesN, Env, Symbol, TryFromVal, Val};
+use soroban_sdk::{Address, Bytes, BytesN, Env, IntoVal, Symbol, TryFromVal, Val};
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // FIXTURE
@@ -195,9 +195,9 @@ fn rotate_to_e2(t: &T) -> Address {
     let op2 = Address::generate(&t.env);
     let sig = pop(t, 2, &E2_SK, &E2_PK);
     t.client
-        .propose_key_rotation(&t.admin, &BytesN::from_array(&t.env, &E2_PK), &op2, &sig);
+        .propose_key_rotation(&BytesN::from_array(&t.env, &E2_PK), &op2, &sig);
     advance_ledgers(&t.env, MIN_ROTATION_TIMELOCK_LEDGERS);
-    t.client.execute_key_rotation(&t.admin);
+    t.client.execute_key_rotation();
     op2
 }
 
@@ -514,11 +514,32 @@ fn test_request_with_callback_wrong_fn_rejected() {
         .request_with_callback(&ctx(&t.env), &r, &r, &Symbol::new(&t.env, "steal"));
 }
 
+/// An account has no code to call: such a callback could never be delivered.
+#[test]
+fn test_request_with_callback_to_an_account_rejected() {
+    let t = setup();
+    let account = Address::from_str(
+        &t.env,
+        "GA6HYAVWPVOVB4XJHGUZSDHRVYOKLPU4JAHYPXZRSJWO2PM4HSCNKP5P",
+    );
+    assert_eq!(
+        t.client.try_request_with_callback(
+            &ctx(&t.env),
+            &account,
+            &account,
+            &Symbol::new(&t.env, "on_vrf")
+        ),
+        Err(Ok(code(Error::CallbackNotContract)))
+    );
+    // A plain request from an account is of course fine.
+    t.client.request(&ctx(&t.env), &account);
+}
+
 #[test]
 #[should_panic(expected = "Error(Contract, #1023)")] // EpochNotActive
 fn test_revoked_active_epoch_blocks_requests() {
     let t = setup();
-    t.client.revoke_epoch(&t.admin, &1);
+    t.client.revoke_epoch(&1);
     t.client.request(&ctx(&t.env), &requester(&t));
 }
 
@@ -675,7 +696,7 @@ fn test_fulfill_tampered_beta_rejected() {
 fn test_fulfill_revoked_epoch_rejected() {
     let t = setup();
     let id = t.client.request(&ctx(&t.env), &requester(&t));
-    t.client.revoke_epoch(&t.admin, &1);
+    t.client.revoke_epoch(&1);
     t.client.fulfill(&id, &e1_proof(&t.env));
 }
 
@@ -782,14 +803,14 @@ fn test_rotation_cannot_make_operator_equal_admin_after_admin_transfer() {
     // Rotation to operator X is proposed while X is not the admin...
     let sig = pop(&t, 2, &E2_SK, &E2_PK);
     t.client
-        .propose_key_rotation(&t.admin, &BytesN::from_array(&t.env, &E2_PK), &x, &sig);
+        .propose_key_rotation(&BytesN::from_array(&t.env, &E2_PK), &x, &sig);
     // ...then the admin role is transferred to X...
-    t.client.propose_admin_transfer(&t.admin, &x);
+    t.client.propose_admin_transfer(&x);
     advance_ledgers(&t.env, MIN_ADMIN_TIMELOCK_LEDGERS);
-    t.client.execute_admin_transfer(&t.admin);
+    t.client.execute_admin_transfer();
     assert_eq!(t.client.admin(), x);
     // ...so executing the rotation would make admin == operator. Refused.
-    assert!(t.client.try_execute_key_rotation(&x).is_err());
+    assert!(t.client.try_execute_key_rotation().is_err());
     assert_eq!(t.client.current_epoch_id(), 1);
 }
 
@@ -987,7 +1008,7 @@ fn test_emergency_refund_on_revoked_epoch() {
     let r = funded_requester(&t);
     let before = balance(&t, &r);
     let id = t.client.request(&ctx(&t.env), &r);
-    t.client.revoke_epoch(&t.admin, &1);
+    t.client.revoke_epoch(&1);
     t.client.emergency_refund(&id);
     assert!(t.client.is_refunded(&id));
     assert_eq!(balance(&t, &r), before);
@@ -1062,13 +1083,12 @@ fn test_rotation_before_timelock_rejected() {
     let t = setup();
     let sig = pop(&t, 2, &E2_SK, &E2_PK);
     t.client.propose_key_rotation(
-        &t.admin,
         &BytesN::from_array(&t.env, &E2_PK),
         &Address::generate(&t.env),
         &sig,
     );
     advance_ledgers(&t.env, MIN_ROTATION_TIMELOCK_LEDGERS - 1);
-    t.client.execute_key_rotation(&t.admin);
+    t.client.execute_key_rotation();
 }
 
 #[test]
@@ -1077,7 +1097,6 @@ fn test_rotation_pop_for_other_epoch_rejected() {
     let t = setup();
     let sig = pop(&t, 3, &E2_SK, &E2_PK);
     t.client.propose_key_rotation(
-        &t.admin,
         &BytesN::from_array(&t.env, &E2_PK),
         &Address::generate(&t.env),
         &sig,
@@ -1110,7 +1129,6 @@ fn test_rotation_pop_from_other_contract_rejected() {
     // Same epoch id, same key, but signed for the other instance.
     let sig = pop_for(&t.env, &other, 2, &E2_SK, &E2_PK);
     t.client.propose_key_rotation(
-        &t.admin,
         &BytesN::from_array(&t.env, &E2_PK),
         &Address::generate(&t.env),
         &sig,
@@ -1122,25 +1140,92 @@ fn test_rotation_pop_from_other_contract_rejected() {
 fn test_rotation_operator_eq_admin_rejected() {
     let t = setup();
     let sig = pop(&t, 2, &E2_SK, &E2_PK);
-    t.client.propose_key_rotation(
-        &t.admin,
-        &BytesN::from_array(&t.env, &E2_PK),
-        &t.admin,
-        &sig,
-    );
+    t.client
+        .propose_key_rotation(&BytesN::from_array(&t.env, &E2_PK), &t.admin, &sig);
 }
 
+/// Admin functions take no admin argument: the contract reads the admin from
+/// its own storage and requires that address's authorization.
 #[test]
-#[should_panic(expected = "Error(Contract, #1001)")] // NotAdmin
-fn test_rotation_by_operator_rejected() {
-    let t = setup();
+fn test_admin_functions_need_the_stored_admins_authorization() {
+    let t = setup_with_fee(FEE);
+    let new_operator = Address::generate(&t.env);
     let sig = pop(&t, 2, &E2_SK, &E2_PK);
-    t.client.propose_key_rotation(
-        &t.operator,
-        &BytesN::from_array(&t.env, &E2_PK),
-        &Address::generate(&t.env),
-        &sig,
-    );
+    let pk = BytesN::from_array(&t.env, &E2_PK);
+
+    // With nobody's authorization, every proposal and the revocation are refused.
+    t.env.set_auths(&[]);
+    assert!(t
+        .client
+        .try_propose_key_rotation(&pk, &new_operator, &sig)
+        .is_err());
+    assert!(t.client.try_propose_fee_change(&NEW_FEE).is_err());
+    assert!(t
+        .client
+        .try_propose_admin_transfer(&Address::generate(&t.env))
+        .is_err());
+    assert!(t.client.try_revoke_epoch(&1).is_err());
+
+    // The operator's authorization is not the admin's.
+    t.env.mock_auths(&[MockAuth {
+        address: &t.operator,
+        invoke: &MockAuthInvoke {
+            contract: &t.client.address,
+            fn_name: "revoke_epoch",
+            args: (1u32,).into_val(&t.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(t.client.try_revoke_epoch(&1).is_err());
+    t.env.mock_auths(&[MockAuth {
+        address: &t.operator,
+        invoke: &MockAuthInvoke {
+            contract: &t.client.address,
+            fn_name: "propose_fee_change",
+            args: (NEW_FEE,).into_val(&t.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(t.client.try_propose_fee_change(&NEW_FEE).is_err());
+
+    // Nothing changed.
+    t.env.mock_all_auths();
+    assert_eq!(t.client.epoch_status(&1), EpochStatus::Active);
+    assert!(t.client.pending_rotation().is_none());
+    assert!(t.client.pending_fee_change().is_none());
+    assert!(t.client.pending_admin_transfer().is_none());
+
+    // Pending proposals cannot be executed or cancelled without the admin either.
+    t.client.propose_key_rotation(&pk, &new_operator, &sig);
+    t.client.propose_fee_change(&NEW_FEE);
+    t.client.propose_admin_transfer(&Address::generate(&t.env));
+    advance_ledgers(&t.env, MIN_ADMIN_TIMELOCK_LEDGERS);
+    t.env.set_auths(&[]);
+    assert!(t.client.try_execute_key_rotation().is_err());
+    assert!(t.client.try_cancel_key_rotation().is_err());
+    assert!(t.client.try_execute_fee_change().is_err());
+    assert!(t.client.try_cancel_fee_change().is_err());
+    assert!(t.client.try_execute_admin_transfer().is_err());
+    assert!(t.client.try_cancel_admin_transfer().is_err());
+    t.env.mock_all_auths();
+    assert_eq!(t.client.current_epoch_id(), 1);
+    assert_eq!(t.client.fee().1, FEE);
+    assert_eq!(t.client.admin(), t.admin);
+
+    // With the admin's authorization (and only its own) the call goes through.
+    t.env.mock_auths(&[MockAuth {
+        address: &t.admin,
+        invoke: &MockAuthInvoke {
+            contract: &t.client.address,
+            fn_name: "execute_fee_change",
+            args: ().into_val(&t.env),
+            sub_invokes: &[],
+        },
+    }]);
+    t.client.execute_fee_change();
+    assert_eq!(t.env.auths()[0].0, t.admin);
+    t.env.mock_all_auths();
+    assert_eq!(t.client.fee().1, NEW_FEE);
 }
 
 #[test]
@@ -1150,9 +1235,9 @@ fn test_concurrent_rotation_rejected() {
     let sig = pop(&t, 2, &E2_SK, &E2_PK);
     let pk = BytesN::from_array(&t.env, &E2_PK);
     t.client
-        .propose_key_rotation(&t.admin, &pk, &Address::generate(&t.env), &sig);
+        .propose_key_rotation(&pk, &Address::generate(&t.env), &sig);
     t.client
-        .propose_key_rotation(&t.admin, &pk, &Address::generate(&t.env), &sig);
+        .propose_key_rotation(&pk, &Address::generate(&t.env), &sig);
 }
 
 #[test]
@@ -1160,12 +1245,11 @@ fn test_cancel_rotation() {
     let t = setup();
     let sig = pop(&t, 2, &E2_SK, &E2_PK);
     t.client.propose_key_rotation(
-        &t.admin,
         &BytesN::from_array(&t.env, &E2_PK),
         &Address::generate(&t.env),
         &sig,
     );
-    t.client.cancel_key_rotation(&t.admin);
+    t.client.cancel_key_rotation();
     assert!(t.client.pending_rotation().is_none());
     assert_eq!(t.client.current_epoch_id(), 1);
 }
@@ -1196,41 +1280,63 @@ fn test_many_rotations_with_abandoned_requests() {
         let i = (round as usize) % 3;
         let sig = pop(&t, epoch_id, &sks[i], keys[i]);
         t.client.propose_key_rotation(
-            &t.admin,
             &BytesN::from_array(&t.env, keys[i]),
             &Address::generate(&t.env),
             &sig,
         );
         advance_ledgers(&t.env, MIN_ROTATION_TIMELOCK_LEDGERS);
-        t.client.execute_key_rotation(&t.admin);
+        t.client.execute_key_rotation();
         assert_eq!(t.client.current_epoch_id(), epoch_id);
     }
 }
 
 #[test]
-fn test_revocation_survives_rotation_and_cancels_pending() {
+fn test_revoking_the_active_epoch_keeps_a_pending_rotation() {
     let t = setup();
     let sig = pop(&t, 2, &E2_SK, &E2_PK);
     t.client.propose_key_rotation(
-        &t.admin,
         &BytesN::from_array(&t.env, &E2_PK),
         &Address::generate(&t.env),
         &sig,
     );
-    t.client.revoke_epoch(&t.admin, &1);
-    assert!(t.client.pending_rotation().is_none(), "source revoked");
-    assert!(t.client.try_revoke_epoch(&t.admin, &1).is_err());
+    // Half-way through the timelock the active epoch's key is found compromised.
+    advance_ledgers(&t.env, MIN_ROTATION_TIMELOCK_LEDGERS / 2);
+    t.client.revoke_epoch(&1);
+    assert!(t.client.try_revoke_epoch(&1).is_err());
+    assert!(t.client.try_request(&ctx(&t.env), &requester(&t)).is_err());
 
+    // The rotation that was already on its way still stands: service resumes
+    // when ITS timelock ends, not a full timelock after the revocation.
+    assert_eq!(t.client.pending_rotation().unwrap().new_epoch_id, 2);
+    assert!(t.client.try_execute_key_rotation().is_err());
+    advance_ledgers(&t.env, MIN_ROTATION_TIMELOCK_LEDGERS / 2);
+    t.client.execute_key_rotation();
+    assert_eq!(t.client.epoch_status(&1), EpochStatus::Revoked);
+    assert_eq!(t.client.current_epoch_id(), 2);
+    t.client.request(&ctx(&t.env), &requester(&t));
+}
+
+#[test]
+fn test_pending_rotation_can_be_cancelled_after_a_revocation() {
+    let t = setup();
+    let sig = pop(&t, 2, &E2_SK, &E2_PK);
+    t.client.propose_key_rotation(
+        &BytesN::from_array(&t.env, &E2_PK),
+        &Address::generate(&t.env),
+        &sig,
+    );
+    t.client.revoke_epoch(&1);
+    t.client.cancel_key_rotation();
+    assert!(t.client.pending_rotation().is_none());
     // A fresh proposal (epoch 3) from the revoked epoch restores service.
     let sig = pop(&t, 3, &E2_SK, &E2_PK);
     t.client.propose_key_rotation(
-        &t.admin,
         &BytesN::from_array(&t.env, &E2_PK),
         &Address::generate(&t.env),
         &sig,
     );
     advance_ledgers(&t.env, MIN_ROTATION_TIMELOCK_LEDGERS);
-    t.client.execute_key_rotation(&t.admin);
+    t.client.execute_key_rotation();
     assert_eq!(t.client.epoch_status(&1), EpochStatus::Revoked);
     assert_eq!(t.client.current_epoch_id(), 3);
     t.client.request(&ctx(&t.env), &requester(&t));
@@ -1244,10 +1350,10 @@ fn test_revocation_survives_rotation_and_cancels_pending() {
 fn test_admin_transfer_after_timelock() {
     let t = setup();
     let new_admin = Address::generate(&t.env);
-    t.client.propose_admin_transfer(&t.admin, &new_admin);
-    assert!(t.client.try_execute_admin_transfer(&t.admin).is_err());
+    t.client.propose_admin_transfer(&new_admin);
+    assert!(t.client.try_execute_admin_transfer().is_err());
     advance_ledgers(&t.env, MIN_ADMIN_TIMELOCK_LEDGERS);
-    t.client.execute_admin_transfer(&t.admin);
+    t.client.execute_admin_transfer();
     assert_eq!(t.client.admin(), new_admin);
 }
 
@@ -1255,15 +1361,14 @@ fn test_admin_transfer_after_timelock() {
 #[should_panic(expected = "Error(Contract, #1002)")] // AdminIsOperator
 fn test_admin_transfer_to_operator_rejected() {
     let t = setup();
-    t.client.propose_admin_transfer(&t.admin, &t.operator);
+    t.client.propose_admin_transfer(&t.operator);
 }
 
 #[test]
 fn test_cancel_admin_transfer() {
     let t = setup();
-    t.client
-        .propose_admin_transfer(&t.admin, &Address::generate(&t.env));
-    t.client.cancel_admin_transfer(&t.admin);
+    t.client.propose_admin_transfer(&Address::generate(&t.env));
+    t.client.cancel_admin_transfer();
     assert!(t.client.pending_admin_transfer().is_none());
 }
 
@@ -1357,7 +1462,9 @@ fn test_reduce_uniform_rejection_boundary() {
     let max = u64::MAX;
     let mut h = [0xffu8; 32];
     h[31] = 0x00; // second half != u128::MAX
-    let v = crate::reduce_uniform(&h, max);
+    let v = crate::reduce_uniform(&h, max).unwrap();
+    // Both halves equal to u128::MAX: the only input this bound rejects.
+    assert_eq!(crate::reduce_uniform(&[0xffu8; 32], max), None);
     let second = u128::from_be_bytes(h[16..32].try_into().unwrap());
     assert_eq!(v as u128, second % max as u128);
 }
@@ -1519,7 +1626,6 @@ const JS_POP_E2_EPOCH2: [u8; 96] = [
 fn test_pop_from_operator_tool_accepted() {
     let t = setup();
     t.client.propose_key_rotation(
-        &t.admin,
         &BytesN::from_array(&t.env, &E2_PK),
         &Address::generate(&t.env),
         &BytesN::from_array(&t.env, &JS_POP_E2_EPOCH2),
@@ -1569,7 +1675,7 @@ fn test_fee_change_applies_only_to_later_requests() {
     let id1 = t.client.request(&ctx(&t.env), &r);
     assert_eq!(t.client.request_fee(&id1), Some(FEE));
 
-    t.client.propose_fee_change(&t.admin, &NEW_FEE);
+    t.client.propose_fee_change(&NEW_FEE);
     assert_eq!(
         t.client.fee().1,
         FEE,
@@ -1580,7 +1686,7 @@ fn test_fee_change_applies_only_to_later_requests() {
         NEW_FEE
     );
     advance_ledgers(&t.env, MIN_ADMIN_TIMELOCK_LEDGERS);
-    t.client.execute_fee_change(&t.admin);
+    t.client.execute_fee_change();
     assert_eq!(t.client.fee().1, NEW_FEE);
     assert!(t.client.pending_fee_change().is_none());
 
@@ -1610,9 +1716,9 @@ fn test_fee_change_cannot_touch_an_open_request_even_when_lowered_to_zero() {
     let r = funded_requester(&t);
     let start = balance(&t, &r);
     let id = t.client.request(&ctx(&t.env), &r);
-    t.client.propose_fee_change(&t.admin, &0);
+    t.client.propose_fee_change(&0);
     advance_ledgers(&t.env, MIN_ADMIN_TIMELOCK_LEDGERS);
-    t.client.execute_fee_change(&t.admin);
+    t.client.execute_fee_change();
     t.env
         .ledger()
         .set_timestamp(ts_of_round(ROUND + TIMEOUT_ROUNDS + 1));
@@ -1624,40 +1730,82 @@ fn test_fee_change_cannot_touch_an_open_request_even_when_lowered_to_zero() {
 fn test_fee_change_rules() {
     let t = setup_with_fee(FEE);
     assert_eq!(t.client.max_fee(), MAX_FEE);
-    // Only the admin.
-    assert_eq!(
-        t.client.try_propose_fee_change(&t.operator, &NEW_FEE),
-        Err(Ok(code(Error::NotAdmin)))
-    );
     // Never above the cap fixed at construction, never negative.
     assert_eq!(
-        t.client.try_propose_fee_change(&t.admin, &(MAX_FEE + 1)),
+        t.client.try_propose_fee_change(&(MAX_FEE + 1)),
         Err(Ok(code(Error::FeeOutOfRange)))
     );
     assert_eq!(
-        t.client.try_propose_fee_change(&t.admin, &-1),
+        t.client.try_propose_fee_change(&-1),
         Err(Ok(code(Error::FeeOutOfRange)))
     );
     assert_eq!(
-        t.client.try_execute_fee_change(&t.admin),
+        t.client.try_execute_fee_change(),
         Err(Ok(code(Error::NoPendingFeeChange)))
     );
-    t.client.propose_fee_change(&t.admin, &MAX_FEE);
+    t.client.propose_fee_change(&MAX_FEE);
     assert_eq!(
-        t.client.try_propose_fee_change(&t.admin, &NEW_FEE),
+        t.client.try_propose_fee_change(&NEW_FEE),
         Err(Ok(code(Error::FeeChangePending)))
     );
     // Not before the timelock.
     advance_ledgers(&t.env, MIN_ADMIN_TIMELOCK_LEDGERS - 1);
     assert_eq!(
-        t.client.try_execute_fee_change(&t.admin),
+        t.client.try_execute_fee_change(),
         Err(Ok(code(Error::TimelockNotElapsed)))
     );
     // Cancel leaves the fee unchanged and allows a new proposal.
-    t.client.cancel_fee_change(&t.admin);
+    t.client.cancel_fee_change();
     assert_eq!(t.client.fee().1, FEE);
     assert!(t.client.pending_fee_change().is_none());
-    t.client.propose_fee_change(&t.admin, &NEW_FEE);
+    t.client.propose_fee_change(&NEW_FEE);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #1011)")] // RoundOffsetAboveMaximum
+fn test_init_rejects_round_offset_above_max() {
+    try_construct(
+        false,
+        E1_PK,
+        FIX_DRAND_PK,
+        crate::MAX_ROUND_OFFSET + 1,
+        ROT,
+        ADM,
+    );
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #1012)")] // TimelockAboveMaximum
+fn test_init_rejects_rotation_timelock_above_max() {
+    try_construct(
+        false,
+        E1_PK,
+        FIX_DRAND_PK,
+        OFFSET,
+        crate::MAX_TIMELOCK_LEDGERS + 1,
+        ADM,
+    );
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #1012)")] // TimelockAboveMaximum
+fn test_init_rejects_admin_timelock_above_max() {
+    try_construct(
+        false,
+        E1_PK,
+        FIX_DRAND_PK,
+        OFFSET,
+        ROT,
+        crate::MAX_TIMELOCK_LEDGERS + 1,
+    );
+}
+
+/// `try_construct` runs at ledger time 0, which is before the drand genesis:
+/// with otherwise valid arguments the constructor must refuse.
+#[test]
+#[should_panic(expected = "Error(Contract, #1013)")] // InvalidDrandGenesis
+fn test_init_rejects_drand_genesis_in_the_future() {
+    try_construct(false, E1_PK, FIX_DRAND_PK, OFFSET, ROT, ADM);
 }
 
 #[test]
@@ -1674,7 +1822,7 @@ fn test_init_rejects_fee_above_max() {
 /// the worker decode them. The contract is immutable, so they can never change.
 #[test]
 fn test_error_codes_are_stable() {
-    let expected: [(Error, u32); 47] = [
+    let expected: [(Error, u32); 52] = [
         (Error::NotAdmin, 1001),
         (Error::AdminIsOperator, 1002),
         (Error::TimelockBelowMinimum, 1003),
@@ -1685,10 +1833,14 @@ fn test_error_codes_are_stable() {
         (Error::KeyIsGenerator, 1008),
         (Error::KeyNotInSubgroup, 1009),
         (Error::OracleKeyEqualsDrandKey, 1010),
+        (Error::RoundOffsetAboveMaximum, 1011),
+        (Error::TimelockAboveMaximum, 1012),
+        (Error::InvalidDrandGenesis, 1013),
         (Error::CallbackFnNotOnVrf, 1020),
         (Error::CallbackNotRequester, 1021),
         (Error::ContextTooLong, 1022),
         (Error::EpochNotActive, 1023),
+        (Error::CallbackNotContract, 1024),
         (Error::RequestNotFound, 1030),
         (Error::AlreadyFulfilled, 1031),
         (Error::AlreadyRefunded, 1032),
@@ -1719,6 +1871,7 @@ fn test_error_codes_are_stable() {
         (Error::NoPendingFeeChange, 1079),
         (Error::MaxIsZero, 1090),
         (Error::DomainTooLong, 1091),
+        (Error::DerivationFailed, 1092),
         (Error::InternalState, 1100),
         (Error::Overflow, 1101),
         (Error::TimeoutNotReached, 1060),

@@ -173,7 +173,7 @@ Findings, fixes and verified properties: [`SECURITY_REVIEW_V2.md`](SECURITY_REVI
 
 ## Evidence
 
-- `soroban-contract/src/test.rs`: 81 tests. Every success path uses a real
+- `soroban-contract/src/test.rs`: 87 tests. Every success path uses a real
   drand quicknet beacon (round 32 427 720) and proofs generated with
   `@noble/curves`, recomputed on the Soroban host
   (`test_noble_vector_matches_host_computation`). Rotation keeps old requests

@@ -116,17 +116,26 @@ export class VrfClient {
       );
     }
 
-    const fnName = hasContract ? "request_with_callback" : "request";
+    // The contract delivers a callback only to the requester itself, and only
+    // if the requester is a contract. This client always requests as its
+    // keypair's account, so a callback requested here could never be
+    // delivered (the contract refuses it: CallbackNotContract). A contract
+    // that wants a callback calls `request_with_callback` itself.
+    if (hasContract) {
+      throw new Error(
+        "VrfRequestOptions.callbackContract is not supported from an account: the VRF contract only " +
+          "delivers callbacks to a requester that is a contract. Call request_with_callback from your " +
+          "contract (see consumer-example), or use request() and read the result with getBeta()."
+      );
+    }
+
+    const fnName = "request";
 
     const args: xdr.ScVal[] = [
       nativeToScVal(context instanceof Uint8Array ? context : new Uint8Array(context), { type: "bytes" }),
       new Address(requester).toScVal(),
     ];
 
-    if (hasContract && options?.callbackContract && options?.callbackFn) {
-      args.push(new Address(options.callbackContract).toScVal());
-      args.push(xdr.ScVal.scvSymbol(options.callbackFn));
-    }
 
     const txResult = await this.submitTx(fnName, args);
     // Return value is the u64 request ID. Use the SDK's `returnValue` accessor
@@ -528,10 +537,14 @@ export const VRF_CONTRACT_ERRORS: Readonly<Record<number, { name: string; messag
   1008: { name: "KeyIsGenerator", message: "A BLS public key is the G2 generator." },
   1009: { name: "KeyNotInSubgroup", message: "A BLS public key is not in the G2 subgroup." },
   1010: { name: "OracleKeyEqualsDrandKey", message: "The oracle key must differ from the drand key." },
+  1011: { name: "RoundOffsetAboveMaximum", message: "The round offset is above the contract's maximum." },
+  1012: { name: "TimelockAboveMaximum", message: "A timelock is above the contract's maximum." },
+  1013: { name: "InvalidDrandGenesis", message: "The drand genesis time is in the future." },
   1020: { name: "CallbackFnNotOnVrf", message: "The callback function must be 'on_vrf'." },
   1021: { name: "CallbackNotRequester", message: "The callback contract must be the requester." },
   1022: { name: "ContextTooLong", message: "The context is longer than 1024 bytes." },
   1023: { name: "EpochNotActive", message: "The oracle's active key epoch is revoked; new requests are refused until a key rotation executes." },
+  1024: { name: "CallbackNotContract", message: "A callback can only be delivered to a contract, not to an account. Call request_with_callback from your contract." },
   1030: { name: "RequestNotFound", message: "No request with this id exists." },
   1031: { name: "AlreadyFulfilled", message: "The request is already fulfilled." },
   1032: { name: "AlreadyRefunded", message: "The request was refunded." },
@@ -562,6 +575,7 @@ export const VRF_CONTRACT_ERRORS: Readonly<Record<number, { name: string; messag
   1079: { name: "NoPendingFeeChange", message: "No fee change is pending." },
   1090: { name: "MaxIsZero", message: "max must be greater than zero." },
   1091: { name: "DomainTooLong", message: "The derivation domain is longer than 64 bytes." },
+  1092: { name: "DerivationFailed", message: "Range derivation failed (both candidates rejected; probability below 2^-128)." },
   1100: { name: "InternalState", message: "Contract state that must exist is missing (possibly archived; restore it and retry)." },
   1101: { name: "Overflow", message: "A counter overflowed." },
 };

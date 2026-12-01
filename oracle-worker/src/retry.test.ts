@@ -103,7 +103,7 @@ describe("submitFulfillment canSubmit gate", () => {
 describe("submitFulfillment beforeSend gate (fee guard)", () => {
   function mockServer(fee: string, instructions = 58_342_003, minResourceFee = "1400000") {
     return {
-      getAccount: vi.fn(async () => ({})),
+      getAccount: vi.fn(async () => ({ sequenceNumber: () => "7" })),
       simulateTransaction: vi.fn(async () => ({
         _fee: fee,
         minResourceFee,
@@ -175,7 +175,7 @@ describe("submitFulfillment beforeSend gate (fee guard)", () => {
 describe("submitFulfillment settles each send's fee reservation by outcome", () => {
   function server(opts: { send?: any; tx?: any; sendThrows?: boolean }) {
     return {
-      getAccount: vi.fn(async () => ({})),
+      getAccount: vi.fn(async () => ({ sequenceNumber: () => "7" })),
       simulateTransaction: vi.fn(async () => ({
         _fee: "1500000",
         minResourceFee: "1400000",
@@ -229,7 +229,7 @@ describe("submitFulfillment settles each send's fee reservation by outcome", () 
 describe("submitFulfillment resource guard + terminal errors", () => {
   function mockServer(fee: string, instructions: number, minResourceFee = "1400000") {
     return {
-      getAccount: vi.fn(async () => ({})),
+      getAccount: vi.fn(async () => ({ sequenceNumber: () => "7" })),
       simulateTransaction: vi.fn(async () => ({
         _fee: fee,
         minResourceFee,

@@ -17,7 +17,7 @@ operational key management, and formal verification.
 | ID | Severity | Finding | Status |
 |---|---|---|---|
 | H-1 | High | Requester could veto an output: a late `fulfill()` raced `timeout_refund()` | **Fixed** |
-| M-1 | Medium | Worker handled requests one at a time; a few cheap requests delayed everyone else's | **Fixed** (capacity limit remains, see below) |
+| M-1 | Medium | Worker handled requests one at a time; a few cheap requests delayed everyone else's | **Fixed**; capacity is now configurable (channel accounts) |
 | M-3 | Medium (availability) | Only one `request()` could succeed per ledger | **Fixed** |
 | M-2 | Medium (integration) | The output is public between `fulfill()` and `deliver()` | By design; **consumer rule documented** |
 | L-1 | Low | `alpha` was not bound to the contract or network | **Fixed** |
@@ -74,10 +74,28 @@ Only the on-chain submission is serialized, per signing account, because an
 account's transactions need consecutive sequence numbers. The worker also skips
 requests whose window has closed instead of paying for a doomed transaction.
 
-Remaining limit: one operator account submits about one `fulfill()` per ledger
-(~10 per minute). A sustained flood beyond that still expires requests (each
-flooding request pays the fee if fulfilled). Raising the limit needs several
-fulfillments per ledger (channel accounts); not implemented.
+One source account submits about one `fulfill()` per ledger (~12 per minute).
+**Channel accounts (2026-12-01)** raise that: the contract requires the
+operator's authorization, not that the operator sends the transaction, so
+extra accounts listed in `CHANNEL_SECRETS` act as transaction sources and fee
+payers while the operator signs a Soroban auth entry for each call. N channels
+plus the operator give N + 1 fulfillments per ledger; nothing in the contract
+changes. On Testnet, 15 requests submitted together were all fulfilled 20–32 s
+after the burst started with 4 channels (5 per ledger), against 19–55 s for 8
+requests without them.
+
+What a channel key can do: spend its own XLM on fees. It cannot fulfill
+without the operator's signature. What the operator signs: the worker does not
+sign what the RPC's simulation returns on faith. It signs only when there is
+exactly one auth entry, for the operator's own address, whose invocation is
+byte-identical to the `fulfill(request_id, proof)` call the worker built
+itself, with nothing nested under it; a malicious RPC cannot obtain a
+signature for, say, a token transfer (`channels.test.ts`). The signed entry
+expires after 24 ledgers and could at most be replayed to fulfill that same
+request with that same proof.
+
+A sustained flood beyond the configured capacity still expires requests; each
+flooding request pays the fee if fulfilled, and is only refunded if not.
 
 ### M-3 — One request per ledger (fixed)
 
@@ -216,6 +234,81 @@ amount, so no fee change can strand or overpay an open request
 `test_fee_change_rules`). A fee change cannot affect any output. A requester's
 authorization covers an exact amount, so a change between simulation and
 submission fails the request rather than charging more.
+
+### Second pass and automated tools (2026-12-01)
+
+A second review of the contract with fresh eyes (same reviewer, so still not
+independent), looking for anything that could not be corrected after an
+immutable deployment. It found no way to forge, choose or change an output.
+It did find deployment mistakes the constructor accepted silently, and fixed
+them:
+
+| ID | Finding | Fix |
+|---|---|---|
+| R-1 | `round_offset` had no upper bound. A request can be neither fulfilled nor refunded before its bound round, so a mistyped offset would have locked every requester's fee for that long. | `MAX_ROUND_OFFSET` = 200 rounds (10 min); `RoundOffsetAboveMaximum` |
+| R-2 | The timelocks had no upper bound. A huge value (seconds passed as ledgers, or one that overflows `ledger + timelock`) would have made key rotation, fee changes and admin transfer impossible for good. | `MAX_TIMELOCK_LEDGERS` = 518 400 (~30 days); `TimelockAboveMaximum` |
+| R-3 | A drand genesis in the future made the current round 0, so every request would have been bound to a round published years ago: its output computable before the request existed. | The constructor refuses a genesis after the ledger time; `InvalidDrandGenesis` |
+| R-4 | Revoking the active epoch cancelled a pending rotation, forcing a full new timelock of downtime even when a rotation was minutes from executable. | The pending rotation is kept; the admin can still cancel it |
+| R-5 | A callback request from an account (not a contract) could never be delivered and blocked `cleanup_proof` forever. | `request_with_callback` refuses a non-contract requester; `CallbackNotContract`. The JS SDK no longer offers a callback option |
+| R-6 | One path (`reduce_uniform`, probability < 2^-128) still trapped without a numbered error. | `DerivationFailed` |
+| R-7 | (From Scout.) Governance functions took a redundant `admin` argument. | Removed: the admin is read from storage and must authorize the call. `NotAdmin` (1001) is kept as a reserved number and no longer returned |
+
+Also checked against the Soroban host source (soroban-env-host 26.1.3,
+`crypto/bls12_381.rs`): a G1/G2 point has exactly one accepted encoding (the
+compression and sort flags must be clear, the infinity flag requires all-zero
+bytes, and a field element at or above the modulus is rejected), and the
+pairing check verifies curve and subgroup membership of every input. So the
+bytes of `gamma` and of the drand signature are unique, and `beta` and `alpha`,
+which hash those bytes, cannot be varied by re-encoding a point.
+
+Automated tools, run in CI by `security-scan.yml` on every change to the
+contracts, weekly, and on demand:
+
+**Scout** (CoinFabrik's open-source static analyzer with detectors written for
+Soroban), version 0.3.17. First run on the VRF contract: 17 findings, all
+resolved, so the run now fails on any finding.
+
+| Detector | Count | What it was | Resolution |
+|---|---|---|---|
+| Integer overflow or underflow | 4 | `compute_current_round` and `reduce_uniform`. Each was guarded by an earlier check, and the release profile traps on overflow instead of wrapping. | Rewritten so that no step can overflow (`saturating_*`, `2^128 mod max` computed without `+ 1` on `u128::MAX`); the shared derivation vectors still pass |
+| Unnecessary admin parameter | 10 | Every governance function took an `admin` argument and compared it with the stored admin before requiring its authorization. Not a vulnerability; a redundant argument. | R-7: the functions take no admin argument and read the admin from storage (`test_admin_functions_need_the_stored_admins_authorization`) |
+| DoS, unexpected revert with storage | 3 | `push_back` on short in-memory argument vectors (2–3 elements), which the detector cannot tell from an unbounded stored vector. A crate-wide `allow` had been hiding this detector. | Vectors built with `vec![…]`; the `allow` is removed |
+
+Consumer example: 2 integer-overflow findings (rewritten the same way) and 2
+"emit an event when storage changes" suggestions (events added). Both
+contracts now report zero critical, medium and minor findings, and the run
+fails if that changes.
+
+One "enhancement" remains and is not enforced: *use the latest version of
+Soroban* (soroban-sdk 30.0.0 is published; the contracts pin 26.1.0). The pin
+is deliberate. A contract built with SDK 26 runs on any network at protocol
+26 or later, and everything in this review (tests, fuzzing, the host source
+that was read, every Testnet run, on a protocol-30 network) was done with that
+build. Moving to a new major SDK would restart that work and would tie the
+WASM to the newest protocol; it is a decision for a later version, not a
+defect of this one.
+
+Scout itself could not be built at first: its dependency dylint clones
+`rust-lang/rust-clippy` and checks out a branch `master`, which was renamed
+to `main`. The workflow gives it a local mirror with that branch name.
+
+**cargo-audit** (RustSec advisory database):
+
+- Rust SDK lockfile: 8 advisories in TLS/HTTP dependencies (`rustls`,
+  `rustls-webpki`, `tokio`, `url`, `rustix`), fixed by updating the lockfile.
+- Contract and consumer example: 2 advisories (`crypto-bigint` 0.5 timing
+  variability, `curve25519-dalek` 4 AVX-512 backend bug). Both crates come in
+  only through `soroban-env-host`, the host the tests run the contract in.
+  They are not compiled into the contract WASM, which the workflow verifies
+  with `cargo tree --target wasm32v1-none -e normal` before it accepts the
+  ignore entries in `.cargo/audit.toml`. No compatible fixed version exists.
+- Informational notices (unmaintained `paste`, `chrono`; `heapless` 0.8 data
+  structures that `stellar-strkey` does not use): no action.
+- What these do not replace: a review by people who did not write the code.
+  The Stellar Development Foundation's Soroban Audit Bank funds audits by
+  professional firms for projects with a Stellar Community Fund award (a 5%
+  co-payment, refundable); that is the realistic route to an independent
+  audit for this project.
 
 ### Informational
 
@@ -380,6 +473,25 @@ cleaned-up requests.
 Not run on Testnet: executing a fee change (the timelock is at least 12 h); it
 is covered by the unit tests above.
 
+Build with the second-pass fixes (R-1 … R-7), same 2-of-3 multisig admin
+(`CBMC2WVZUKLXP2NJU7DF2TAJ5UOF3CRMGDIU2M2OOWFHQGT67CHQEFZP`, WASM
+`2ea300f1…7762aa`, 2026-12-01). This is the build Scout reports clean.
+
+| Check | Result |
+|---|---|
+| Deploy tool with `ROUND_OFFSET=201` | refused before any transaction |
+| Deploy with two signers | `b66d1873696209007d5f2bab5d210ebe3efa517d1cdd6500e3f0cc607c805daa` |
+| Plain request via the JS SDK | fulfilled after 19.6 s; on-chain derivation = SDK offline value |
+| 10 requests at once, worker with 4 channel accounts | all fulfilled within 31 s of the burst starting; no error in the worker log |
+| Consumer contract with callback | fulfilled, then delivered in a separate transaction `71e36ad01060930fd7a35a6002a483adc0e9813219b3f59cfd1e92f5e31a2db8`; consumer stored its sample |
+| Governance call with one signer (no admin argument any more) | rejected (`tx_bad_auth`) |
+| Key rotation proposed (two signers) | `4531688993c62b8fb61f00306a55b6a34a766572511576cc9b8f3c2252402029`; execute before the timelock refused (`TimelockNotElapsed` #1072) |
+| Fee change proposed (two signers) | `0249f1c3d445b4b7e218be5da6b04ab75714e5700f509927a6f518d48f72eee7`; execute before the timelock refused (#1072) |
+| Monitor | alerts for the pending rotation and the pending fee change; channel balances read |
+
+Executing the rotation (4 h timelock) and the fee change (12 h) on this
+deployment is scheduled; the results are appended below when they are in.
+
 ## What would still be worth an outside look
 
-An independent review of the same code, and higher worker throughput (M-1) before high-volume use.
+An independent review of the same code.
