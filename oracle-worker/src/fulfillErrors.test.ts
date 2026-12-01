@@ -13,6 +13,36 @@ import {
   isNonRetryable,
 } from "./fulfillErrors.js";
 import { withFulfillRetry } from "./retry.js";
+import { FULFILL_CONTRACT_ERRORS } from "./fulfillErrors.js";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+describe("FULFILL_CONTRACT_ERRORS — matches the contract's Error enum", () => {
+  const src = readFileSync(fileURLToPath(new URL("../../soroban-contract/src/lib.rs", import.meta.url)), "utf8");
+  const start = src.indexOf("pub enum Error {");
+  const body = src.slice(start, src.indexOf("}\n", start));
+  const rust = new Map([...body.matchAll(/^\s+(\w+) = (\d+),/gm)].map((m) => [Number(m[2]), m[1]]));
+  const expected: Record<string, string> = {
+    request_not_found: "RequestNotFound",
+    already_fulfilled: "AlreadyFulfilled",
+    request_refunded: "AlreadyRefunded",
+    epoch_revoked: "EpochRevoked",
+    drand_round_mismatch: "RoundMismatch",
+    fulfillment_window_closed: "FulfillmentWindowClosed",
+    drand_signature_invalid: "DrandSignatureInvalid",
+    alpha_seed_mismatch: "AlphaMismatch",
+    vrf_proof_invalid: "VrfProofInvalid",
+    beta_mismatch: "BetaMismatch",
+    contract_internal_state: "InternalState",
+  };
+  it("every code in the table is the contract error it claims to be", () => {
+    expect(rust.size).toBeGreaterThanOrEqual(45);
+    for (const [code, [reason]] of Object.entries(FULFILL_CONTRACT_ERRORS)) {
+      expect(rust.get(Number(code)), `code ${code} (${reason})`).toBe(expected[reason]);
+    }
+    expect(Object.keys(FULFILL_CONTRACT_ERRORS).length).toBe(Object.keys(expected).length);
+  });
+});
 
 /** A real TransactionResult: txFailed, one invokeHostFunction op with `ihfCode`. */
 function failedTxResult(ihfCode: number): xdr.TransactionResult {
@@ -36,20 +66,27 @@ function txResultWithCode(code: number): xdr.TransactionResult {
   return xdr.TransactionResult.fromXDR(buf);
 }
 
-describe("classifyFulfillFailure — contract panics", () => {
+describe("classifyFulfillFailure — typed contract errors", () => {
   const cases: Array<[string, string, boolean]> = [
-    ["HostError: Error(WasmVm, InvalidAction) \"already fulfilled\"", "already_fulfilled", true],
-    ["panicked: request refunded", "request_refunded", true],
-    ["bls vrf verification failed", "vrf_proof_invalid", false],
-    ["drand signature verification failed", "drand_signature_invalid", false],
-    ["oracle key mismatch", "oracle_key_mismatch", false],
-    ["drand round mismatch", "drand_round_mismatch", false],
+    ["HostError: Error(Contract, #1031)\n\nEvent log (newest first): ...", "already_fulfilled", true],
+    ["HostError: Error(Contract, #1032)", "request_refunded", true],
+    ["HostError: Error(Contract, #1042)", "fulfillment_window_closed", true],
+    ["HostError: Error(Contract, #1040)", "epoch_revoked", true],
+    ["HostError: Error(Contract, #1045)", "vrf_proof_invalid", false],
+    ["HostError: Error(Contract, #1043)", "drand_signature_invalid", false],
+    ["HostError: Error(Contract, #1041)", "drand_round_mismatch", false],
+    ["HostError: Error(Contract, #1030)", "request_not_found", false],
+    // A code this table does not know (for example from the fee token).
+    ["HostError: Error(Contract, #10)", "contract_error_10", false],
   ];
   for (const [text, reason, settled] of cases) {
     it(`"${reason}" is terminal (settled=${settled})`, () => {
       expect(classifyFulfillFailure(text)).toEqual({ kind: "terminal", reason, settled });
     });
   }
+  it("a host trap without a contract code is not mistaken for a contract error", () => {
+    expect(classifyFulfillFailure("HostError: Error(WasmVm, InvalidAction)").reason).toBe("unclassified");
+  });
 });
 
 describe("failureError — real XDR results", () => {

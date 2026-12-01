@@ -66,6 +66,9 @@
                 },
                 {
                   "u32": 8640
+                },
+                {
+                  "i128": "20000000"
                 }
               ]
             }
@@ -113,6 +116,9 @@
                 },
                 {
                   "u32": 8640
+                },
+                {
+                  "i128": "20000000"
                 }
               ]
             }
@@ -560,6 +566,60 @@
               "key": {
                 "vec": [
                   {
+                    "symbol": "RequestFee"
+                  },
+                  {
+                    "u64": "7450777608292806116"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "i128": "2000000"
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 519400
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "RequestFee"
+                  },
+                  {
+                    "u64": "12819282031553731624"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "i128": "2000000"
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 519400
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM",
+              "key": {
+                "vec": [
+                  {
                     "symbol": "RequestRound"
                   },
                   {
@@ -791,6 +851,18 @@
                       },
                       "val": {
                         "address": "CCABDO7UZXYE4W6GVSEGSNNZTKSLFQGKXXQTH6OX7M7GKZ4Z6CUJNGZN"
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "MaxFeeAmount"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "i128": "20000000"
                       }
                     },
                     {

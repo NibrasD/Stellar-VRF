@@ -41,19 +41,34 @@ export class FulfillTerminalError extends Error {
   }
 }
 
-/** Contract panic messages that no retry can change (see soroban-contract/src/lib.rs). */
-const TERMINAL_PANICS: ReadonlyArray<[RegExp, string, boolean]> = [
-  [/already fulfilled/, "already_fulfilled", true],
-  [/request refunded|already refunded/, "request_refunded", true],
-  [/request not found/, "request_not_found", false],
-  [/oracle key mismatch/, "oracle_key_mismatch", false],
-  [/drand round mismatch/, "drand_round_mismatch", false],
-  [/drand signature verification failed/, "drand_signature_invalid", false],
-  [/alpha seed mismatch/, "alpha_seed_mismatch", false],
-  [/bls vrf verification failed/, "vrf_proof_invalid", false],
-  [/beta output mismatch/, "beta_mismatch", false],
-  [/callback contract missing|callback fn missing/, "callback_state_missing", false],
-];
+/**
+ * The VRF contract's typed errors (`Error(Contract, #N)`), as fulfill() can
+ * return them. The numbers are the `Error` enum in soroban-contract/src/lib.rs;
+ * the contract is immutable, so they never change. `contractErrors.test.ts`
+ * checks this table against the Rust source.
+ *
+ * All of them are deterministic: no retry can change the outcome.
+ * `settled` = the request needs no more work from this worker.
+ */
+export const FULFILL_CONTRACT_ERRORS: Readonly<Record<number, [reason: string, settled: boolean]>> = {
+  1030: ["request_not_found", false],
+  1031: ["already_fulfilled", true],
+  1032: ["request_refunded", true],
+  1040: ["epoch_revoked", true],
+  1041: ["drand_round_mismatch", false],
+  1042: ["fulfillment_window_closed", true],
+  1043: ["drand_signature_invalid", false],
+  1044: ["alpha_seed_mismatch", false],
+  1045: ["vrf_proof_invalid", false],
+  1046: ["beta_mismatch", false],
+  1100: ["contract_internal_state", false],
+};
+
+/** First `Error(Contract, #N)` in a simulation error or diagnostic text. */
+export function contractErrorCode(text: string): number | null {
+  const m = /Error\(Contract, #(\d+)\)/.exec(text);
+  return m ? Number(m[1]) : null;
+}
 
 /** Transaction/operation result codes, as they appear in the XDR JSON form. */
 const TERMINAL_RESULT_CODES: ReadonlyArray<[RegExp, string]> = [
@@ -102,8 +117,14 @@ export function describeResult(value: unknown): string {
 
 /** Classify a free-form failure description (message, simulation error, result JSON). */
 export function classifyFulfillFailure(text: string): FulfillErrorClass {
-  for (const [re, reason, settled] of TERMINAL_PANICS) {
-    if (re.test(text)) return { kind: "terminal", reason, settled };
+  const code = contractErrorCode(text);
+  if (code !== null) {
+    // Any contract error is a deterministic refusal. Codes outside the table
+    // (another contract's, e.g. the fee token's) keep their number as reason.
+    const known = FULFILL_CONTRACT_ERRORS[code];
+    return known
+      ? { kind: "terminal", reason: known[0], settled: known[1] }
+      : { kind: "terminal", reason: `contract_error_${code}`, settled: false };
   }
   for (const [re, reason] of RETRYABLE_RESULT_CODES) {
     if (re.test(text)) return { kind: "retryable", reason, settled: false };

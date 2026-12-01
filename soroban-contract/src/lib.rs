@@ -12,10 +12,11 @@
 //!   key. BLS signatures are unique, so with the keys fixed before the drand round
 //!   is public the operator has exactly one valid output per request: it can
 //!   delay or withhold, it cannot choose.
-//! - **Admin** (cold key / multisig): key rotation, epoch revocation and admin
-//!   transfer, all behind timelocks except revocation. None of these can change
-//!   a pending request's output: rotation only affects requests made after it
-//!   executes, and revocation only makes requests refundable.
+//! - **Admin** (cold key / multisig): key rotation, epoch revocation, the
+//!   per-request fee (capped at construction) and admin transfer, all behind
+//!   timelocks except revocation. None of these can change a pending request's
+//!   output: rotation and fee changes only affect requests made after they
+//!   execute, and revocation only makes requests refundable.
 //! - **Code**: immutable. There is no upgrade entry point
 //!   (`update_current_contract_wasm` is never called), so nobody, the admin
 //!   included, can replace the verification logic. A fix ships as a new
@@ -32,8 +33,8 @@ pub mod testkeys;
 use soroban_sdk::crypto::bls12_381::{Bls12381G1Affine, Bls12381G2Affine};
 use soroban_sdk::xdr::ToXdr;
 use soroban_sdk::{
-    contract, contractimpl, contracttype, symbol_short, Address, Bytes, BytesN, Env, IntoVal,
-    Symbol, Val, Vec,
+    contract, contracterror, contractimpl, contracttype, panic_with_error, symbol_short, Address,
+    Bytes, BytesN, Env, IntoVal, Symbol, Val, Vec,
 };
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -141,6 +142,14 @@ pub struct PendingRotation {
 
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
+pub struct PendingFeeChange {
+    pub new_fee_amount: i128,
+    pub proposed_ledger: u32,
+    pub execute_after_ledger: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PendingAdminTransfer {
     pub new_admin: Address,
     pub proposed_ledger: u32,
@@ -159,6 +168,87 @@ pub struct BlsVrfProof {
     pub drand_signature: BytesN<96>,
 }
 
+/// Every way a call can be refused. The number is what a client sees on-chain
+/// (`Error(Contract, #N)`), so numbers are never reused or renumbered.
+///
+/// They start at 1001 on purpose. When this contract calls the fee token or a
+/// consumer's `on_vrf` and that call fails, the caller sees the *other*
+/// contract's error number. The Stellar Asset Contract uses small numbers
+/// (1–13), so a number above 1000 here is unambiguously this contract's.
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Error {
+    // ── Roles and construction ───────────────────────────────
+    NotAdmin = 1001,
+    /// The admin and the operator must be different addresses.
+    AdminIsOperator = 1002,
+    TimelockBelowMinimum = 1003,
+    InvalidDrandPeriod = 1004,
+    RoundOffsetBelowMinimum = 1005,
+    /// Fee below 0 or above the maximum fixed at construction.
+    FeeOutOfRange = 1006,
+    KeyIsInfinity = 1007,
+    KeyIsGenerator = 1008,
+    KeyNotInSubgroup = 1009,
+    OracleKeyEqualsDrandKey = 1010,
+
+    // ── request() ────────────────────────────────────────────
+    CallbackFnNotOnVrf = 1020,
+    CallbackNotRequester = 1021,
+    ContextTooLong = 1022,
+    /// The active epoch is revoked: no new requests until a rotation executes.
+    EpochNotActive = 1023,
+
+    // ── Request state ────────────────────────────────────────
+    RequestNotFound = 1030,
+    AlreadyFulfilled = 1031,
+    AlreadyRefunded = 1032,
+    NotFulfilled = 1033,
+
+    // ── fulfill() ────────────────────────────────────────────
+    EpochRevoked = 1040,
+    RoundMismatch = 1041,
+    /// Past the fulfillment deadline: the request can only be refunded.
+    FulfillmentWindowClosed = 1042,
+    DrandSignatureInvalid = 1043,
+    AlphaMismatch = 1044,
+    VrfProofInvalid = 1045,
+    BetaMismatch = 1046,
+
+    // ── deliver() / cleanup_proof() ──────────────────────────
+    NoPendingCallback = 1050,
+    ProofNotFound = 1051,
+    CallbackNotDelivered = 1052,
+    NotRequesterOrOperator = 1053,
+
+    // ── Refunds ──────────────────────────────────────────────
+    /// Still inside the fulfillment window: not refundable yet.
+    TimeoutNotReached = 1060,
+    EpochNotRevoked = 1061,
+
+    // ── Governance ───────────────────────────────────────────
+    RotationPending = 1070,
+    NoPendingRotation = 1071,
+    TimelockNotElapsed = 1072,
+    PopInvalid = 1073,
+    EpochNotFound = 1074,
+    EpochAlreadyRevoked = 1075,
+    AdminTransferPending = 1076,
+    NoPendingAdminTransfer = 1077,
+    FeeChangePending = 1078,
+    NoPendingFeeChange = 1079,
+
+    // ── Derivation ───────────────────────────────────────────
+    MaxIsZero = 1090,
+    DomainTooLong = 1091,
+
+    // ── Should never happen ──────────────────────────────────
+    /// Contract state that must exist is missing.
+    InternalState = 1100,
+    Overflow = 1101,
+}
+
 #[contracttype]
 #[derive(Clone)]
 pub enum DataKey {
@@ -170,6 +260,8 @@ pub enum DataKey {
     RoundOffset,
     FeeToken,
     FeeAmount,
+    /// Upper bound for `FeeAmount`, fixed at construction.
+    MaxFeeAmount,
     EpochCounter,
     ActiveEpochId,
     ContractVersion,
@@ -178,6 +270,7 @@ pub enum DataKey {
     AdminTimelockLedgers,
     PendingRot,
     PendingAdminXfer,
+    PendingFee,
 
     // ── Persistent Storage (per-epoch) ───────────────────────
     Epoch(u32),
@@ -187,6 +280,8 @@ pub enum DataKey {
     RequestContext(u64),
     Requester(u64),
     RequestRound(u64),
+    /// The fee escrowed for this request. Present while the request is open.
+    RequestFee(u64),
     /// Present (true) only once fulfilled. Absent means "not fulfilled".
     Fulfilled(u64),
     /// Present (true) only once refunded. Absent means "not refunded".
@@ -236,29 +331,30 @@ impl VRFOracleContract {
         fee_amount: i128,
         rotation_timelock_ledgers: u32,
         admin_timelock_ledgers: u32,
+        max_fee_amount: i128,
     ) {
         if admin == oracle_address {
-            panic!("admin must differ from oracle operator");
+            panic_with_error!(env, Error::AdminIsOperator);
         }
         if rotation_timelock_ledgers < MIN_ROTATION_TIMELOCK_LEDGERS {
-            panic!("rotation timelock below minimum");
+            panic_with_error!(env, Error::TimelockBelowMinimum);
         }
         if admin_timelock_ledgers < MIN_ADMIN_TIMELOCK_LEDGERS {
-            panic!("admin timelock below minimum");
+            panic_with_error!(env, Error::TimelockBelowMinimum);
         }
         if drand_period == 0 {
-            panic!("drand period must be > 0");
+            panic_with_error!(env, Error::InvalidDrandPeriod);
         }
         if round_offset < MIN_ROUND_OFFSET {
-            panic!("round_offset below minimum");
+            panic_with_error!(env, Error::RoundOffsetBelowMinimum);
         }
-        if fee_amount < 0 {
-            panic!("fee_amount must be >= 0");
+        if fee_amount < 0 || fee_amount > max_fee_amount {
+            panic_with_error!(env, Error::FeeOutOfRange);
         }
-        validate_g2_public_key(&env, &oracle_pk, "oracle pk");
-        validate_g2_public_key(&env, &drand_pk, "drand pk");
+        validate_g2_public_key(&env, &oracle_pk);
+        validate_g2_public_key(&env, &drand_pk);
         if oracle_pk == drand_pk {
-            panic!("oracle pk must differ from drand pk");
+            panic_with_error!(env, Error::OracleKeyEqualsDrandKey);
         }
 
         admin.require_auth();
@@ -281,6 +377,7 @@ impl VRFOracleContract {
         inst.set(&DataKey::RoundOffset, &round_offset);
         inst.set(&DataKey::FeeToken, &fee_token);
         inst.set(&DataKey::FeeAmount, &fee_amount);
+        inst.set(&DataKey::MaxFeeAmount, &max_fee_amount);
         inst.set(&DataKey::EpochCounter, &1u32);
         inst.set(&DataKey::ActiveEpochId, &1u32);
         inst.set(&DataKey::ContractVersion, &CONTRACT_VERSION_INIT);
@@ -314,10 +411,10 @@ impl VRFOracleContract {
         callback_fn: Symbol,
     ) -> u64 {
         if callback_fn != Symbol::new(&env, "on_vrf") {
-            panic!("callback_fn must be 'on_vrf'");
+            panic_with_error!(env, Error::CallbackFnNotOnVrf);
         }
         if callback_contract != requester {
-            panic!("callback_contract must be the requester");
+            panic_with_error!(env, Error::CallbackNotRequester);
         }
         request_internal(&env, context, requester, true)
     }
@@ -338,24 +435,26 @@ impl VRFOracleContract {
     /// the proof, so no extra signature is needed.
     pub fn fulfill(env: Env, request_id: u64, proof: BlsVrfProof) {
         // ── CHECKS ──────────────────────────────────────────────────────────
+        // State first, so a duplicate or late call gets the precise reason
+        // even after `cleanup_proof` removed the request's context.
+        if flag(&env, &DataKey::Fulfilled(request_id)) {
+            panic_with_error!(env, Error::AlreadyFulfilled);
+        }
         if flag(&env, &DataKey::Refunded(request_id)) {
-            panic!("request refunded");
+            panic_with_error!(env, Error::AlreadyRefunded);
         }
         if !env
             .storage()
             .persistent()
             .has(&DataKey::RequestContext(request_id))
         {
-            panic!("request not found");
-        }
-        if flag(&env, &DataKey::Fulfilled(request_id)) {
-            panic!("already fulfilled");
+            panic_with_error!(env, Error::RequestNotFound);
         }
 
         let epoch_id = request_epoch_id(&env, request_id);
         let epoch = load_epoch(&env, epoch_id);
         if epoch.status == EpochStatus::Revoked {
-            panic!("epoch revoked");
+            panic_with_error!(env, Error::EpochRevoked);
         }
         epoch.oracle_address.require_auth();
 
@@ -363,19 +462,19 @@ impl VRFOracleContract {
             .storage()
             .persistent()
             .get(&DataKey::RequestRound(request_id))
-            .unwrap_or_else(|| panic!("request round missing"));
+            .unwrap_or_else(|| panic_with_error!(env, Error::InternalState));
         if proof.drand_round != required_round {
-            panic!("drand round mismatch");
+            panic_with_error!(env, Error::RoundMismatch);
         }
         // Hard deadline: exactly the complement of the refund condition in
         // `timeout_refund`, so in any ledger at most one of the two can succeed.
         if current_round(&env) > required_round.saturating_add(TIMEOUT_ROUNDS) {
-            panic!("fulfillment window closed");
+            panic_with_error!(env, Error::FulfillmentWindowClosed);
         }
 
-        let drand_pk: BytesN<192> = inst_get(&env, &DataKey::DrandPK, "drand pk missing");
+        let drand_pk: BytesN<192> = inst_get(&env, &DataKey::DrandPK);
         if !verify_drand_signature(&env, &proof, &drand_pk) {
-            panic!("drand signature verification failed");
+            panic_with_error!(env, Error::DrandSignatureInvalid);
         }
 
         let expected_alpha = derive_expected_alpha(
@@ -386,14 +485,14 @@ impl VRFOracleContract {
             epoch_id,
         );
         if expected_alpha != proof.alpha_seed {
-            panic!("alpha seed mismatch");
+            panic_with_error!(env, Error::AlphaMismatch);
         }
 
         if !verify_bls_vrf_proof(&env, &proof, &epoch.oracle_bls_pk) {
-            panic!("bls vrf verification failed");
+            panic_with_error!(env, Error::VrfProofInvalid);
         }
         if derive_beta_output(&env, &proof.gamma_point) != proof.beta_output {
-            panic!("beta output mismatch");
+            panic_with_error!(env, Error::BetaMismatch);
         }
 
         // ── EFFECTS ─────────────────────────────────────────────────────────
@@ -407,7 +506,13 @@ impl VRFOracleContract {
         bump_instance(&env);
 
         // ── INTERACTION: fee to the epoch's operator (trusted SAC) ──────────
-        transfer_fee(&env, &env.current_contract_address(), &epoch.oracle_address);
+        let fee = take_request_fee(&env, request_id);
+        transfer_fee(
+            &env,
+            &env.current_contract_address(),
+            &epoch.oracle_address,
+            fee,
+        );
 
         env.events().publish(
             (symbol_short!("fulfill"),),
@@ -428,18 +533,18 @@ impl VRFOracleContract {
     /// delivered and cannot run again.
     pub fn deliver(env: Env, request_id: u64) {
         if !flag(&env, &DataKey::Fulfilled(request_id)) {
-            panic!("request not yet fulfilled");
+            panic_with_error!(env, Error::NotFulfilled);
         }
         let callback_contract: Address = env
             .storage()
             .persistent()
             .get(&DataKey::CallbackContract(request_id))
-            .unwrap_or_else(|| panic!("no pending callback"));
+            .unwrap_or_else(|| panic_with_error!(env, Error::NoPendingCallback));
         let proof: BlsVrfProof = env
             .storage()
             .persistent()
             .get(&DataKey::Proof(request_id))
-            .unwrap_or_else(|| panic!("proof missing"));
+            .unwrap_or_else(|| panic_with_error!(env, Error::ProofNotFound));
 
         // Effects before the interaction. A failing callback reverts this too.
         env.storage()
@@ -478,10 +583,10 @@ impl VRFOracleContract {
             .storage()
             .persistent()
             .get(&DataKey::RequestRound(request_id))
-            .unwrap_or_else(|| panic!("request round missing"));
+            .unwrap_or_else(|| panic_with_error!(env, Error::InternalState));
         let current_round = current_round(&env);
         if current_round <= required_round.saturating_add(TIMEOUT_ROUNDS) {
-            panic!("timeout window not reached");
+            panic_with_error!(env, Error::TimeoutNotReached);
         }
         if current_round <= required_round.saturating_add(EXPIRY_ROUNDS) {
             requester.require_auth();
@@ -500,7 +605,7 @@ impl VRFOracleContract {
 
         let epoch_id = request_epoch_id(&env, request_id);
         if load_epoch(&env, epoch_id).status != EpochStatus::Revoked {
-            panic!("emergency refund only for revoked epochs");
+            panic_with_error!(env, Error::EpochNotRevoked);
         }
 
         refund_internal(&env, request_id, &requester);
@@ -534,23 +639,23 @@ impl VRFOracleContract {
             .get(&DataKey::PendingRot)
             .unwrap_or(None);
         if existing.is_some() {
-            panic!("pending rotation already exists");
+            panic_with_error!(env, Error::RotationPending);
         }
         if new_oracle_address == admin {
-            panic!("new operator must differ from admin");
+            panic_with_error!(env, Error::AdminIsOperator);
         }
 
-        validate_g2_public_key(&env, &new_oracle_pk, "new oracle pk");
-        let drand_pk: BytesN<192> = inst_get(&env, &DataKey::DrandPK, "drand pk missing");
+        validate_g2_public_key(&env, &new_oracle_pk);
+        let drand_pk: BytesN<192> = inst_get(&env, &DataKey::DrandPK);
         if new_oracle_pk == drand_pk {
-            panic!("oracle pk must differ from drand pk");
+            panic_with_error!(env, Error::OracleKeyEqualsDrandKey);
         }
         new_oracle_address.require_auth();
 
-        let epoch_counter: u32 = inst_get(&env, &DataKey::EpochCounter, "epoch counter missing");
+        let epoch_counter: u32 = inst_get(&env, &DataKey::EpochCounter);
         let new_epoch_id = epoch_counter
             .checked_add(1)
-            .unwrap_or_else(|| panic!("epoch counter overflow"));
+            .unwrap_or_else(|| panic_with_error!(env, Error::Overflow));
         env.storage()
             .instance()
             .set(&DataKey::EpochCounter, &new_epoch_id);
@@ -566,15 +671,15 @@ impl VRFOracleContract {
             h_pop,
             Bls12381G2Affine::from_bytes(new_oracle_pk.clone()),
         ) {
-            panic!("BLS proof of possession failed");
+            panic_with_error!(env, Error::PopInvalid);
         }
 
         let current_ledger = env.ledger().sequence();
-        let timelock: u32 = inst_get(&env, &DataKey::RotTimelockLedgers, "timelock missing");
+        let timelock: u32 = inst_get(&env, &DataKey::RotTimelockLedgers);
         let execute_after = current_ledger
             .checked_add(timelock)
-            .unwrap_or_else(|| panic!("timelock overflow"));
-        let active_id: u32 = inst_get(&env, &DataKey::ActiveEpochId, "active epoch missing");
+            .unwrap_or_else(|| panic_with_error!(env, Error::Overflow));
+        let active_id: u32 = inst_get(&env, &DataKey::ActiveEpochId);
 
         let pending = PendingRotation {
             new_epoch: EpochData {
@@ -610,16 +715,16 @@ impl VRFOracleContract {
             .instance()
             .get::<DataKey, Option<PendingRotation>>(&DataKey::PendingRot)
             .unwrap_or(None)
-            .unwrap_or_else(|| panic!("no pending rotation"));
+            .unwrap_or_else(|| panic_with_error!(env, Error::NoPendingRotation));
         if env.ledger().sequence() < pending.execute_after_ledger {
-            panic!("rotation timelock not elapsed");
+            panic_with_error!(env, Error::TimelockNotElapsed);
         }
         // The admin may have changed since the proposal (admin transfer).
         if pending.new_epoch.oracle_address == admin {
-            panic!("new operator must differ from admin");
+            panic_with_error!(env, Error::AdminIsOperator);
         }
 
-        let old_epoch_id: u32 = inst_get(&env, &DataKey::ActiveEpochId, "active epoch missing");
+        let old_epoch_id: u32 = inst_get(&env, &DataKey::ActiveEpochId);
         let mut old_epoch = load_epoch(&env, old_epoch_id);
         if old_epoch.status != EpochStatus::Revoked {
             old_epoch.status = EpochStatus::Superseded;
@@ -654,7 +759,7 @@ impl VRFOracleContract {
             .instance()
             .get::<DataKey, Option<PendingRotation>>(&DataKey::PendingRot)
             .unwrap_or(None)
-            .unwrap_or_else(|| panic!("no pending rotation"));
+            .unwrap_or_else(|| panic_with_error!(env, Error::NoPendingRotation));
         env.storage()
             .instance()
             .set::<DataKey, Option<PendingRotation>>(&DataKey::PendingRot, &None);
@@ -676,7 +781,7 @@ impl VRFOracleContract {
 
         let mut epoch = load_epoch(&env, epoch_id);
         if epoch.status == EpochStatus::Revoked {
-            panic!("epoch already revoked");
+            panic_with_error!(env, Error::EpochAlreadyRevoked);
         }
         epoch.status = EpochStatus::Revoked;
         env.storage()
@@ -707,6 +812,95 @@ impl VRFOracleContract {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
+    // GOVERNANCE: FEE
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Propose a new per-request fee, between 0 and the maximum fixed at
+    /// construction. It takes effect only when executed after the admin
+    /// timelock, and only for requests made after that: every open request
+    /// keeps the amount it escrowed. A fee change cannot affect any result.
+    pub fn propose_fee_change(env: Env, admin: Address, new_fee_amount: i128) {
+        require_admin(&env, &admin);
+
+        let existing: Option<PendingFeeChange> = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingFee)
+            .unwrap_or(None);
+        if existing.is_some() {
+            panic_with_error!(env, Error::FeeChangePending);
+        }
+        let max_fee: i128 = inst_get(&env, &DataKey::MaxFeeAmount);
+        if new_fee_amount < 0 || new_fee_amount > max_fee {
+            panic_with_error!(env, Error::FeeOutOfRange);
+        }
+
+        let current_ledger = env.ledger().sequence();
+        let timelock: u32 = inst_get(&env, &DataKey::AdminTimelockLedgers);
+        let execute_after = current_ledger
+            .checked_add(timelock)
+            .unwrap_or_else(|| panic_with_error!(env, Error::Overflow));
+
+        env.storage().instance().set(
+            &DataKey::PendingFee,
+            &Some(PendingFeeChange {
+                new_fee_amount,
+                proposed_ledger: current_ledger,
+                execute_after_ledger: execute_after,
+            }),
+        );
+        bump_instance(&env);
+
+        env.events().publish(
+            (Symbol::new(&env, "propose_fee"),),
+            (new_fee_amount, execute_after),
+        );
+    }
+
+    pub fn execute_fee_change(env: Env, admin: Address) {
+        require_admin(&env, &admin);
+
+        let pending: PendingFeeChange = env
+            .storage()
+            .instance()
+            .get::<DataKey, Option<PendingFeeChange>>(&DataKey::PendingFee)
+            .unwrap_or(None)
+            .unwrap_or_else(|| panic_with_error!(env, Error::NoPendingFeeChange));
+        if env.ledger().sequence() < pending.execute_after_ledger {
+            panic_with_error!(env, Error::TimelockNotElapsed);
+        }
+
+        let old_fee: i128 = inst_get(&env, &DataKey::FeeAmount);
+        env.storage()
+            .instance()
+            .set(&DataKey::FeeAmount, &pending.new_fee_amount);
+        env.storage()
+            .instance()
+            .set::<DataKey, Option<PendingFeeChange>>(&DataKey::PendingFee, &None);
+        bump_instance(&env);
+
+        env.events().publish(
+            (Symbol::new(&env, "fee_changed"),),
+            (old_fee, pending.new_fee_amount),
+        );
+    }
+
+    pub fn cancel_fee_change(env: Env, admin: Address) {
+        require_admin(&env, &admin);
+        let pending: PendingFeeChange = env
+            .storage()
+            .instance()
+            .get::<DataKey, Option<PendingFeeChange>>(&DataKey::PendingFee)
+            .unwrap_or(None)
+            .unwrap_or_else(|| panic_with_error!(env, Error::NoPendingFeeChange));
+        env.storage()
+            .instance()
+            .set::<DataKey, Option<PendingFeeChange>>(&DataKey::PendingFee, &None);
+        env.events()
+            .publish((Symbol::new(&env, "cancel_fee"),), pending.new_fee_amount);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
     // GOVERNANCE: ADMIN TRANSFER
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -719,18 +913,18 @@ impl VRFOracleContract {
             .get(&DataKey::PendingAdminXfer)
             .unwrap_or(None);
         if existing.is_some() {
-            panic!("pending admin transfer already exists");
+            panic_with_error!(env, Error::AdminTransferPending);
         }
         if new_admin == load_active_epoch(&env).1.oracle_address {
-            panic!("new admin must differ from operator");
+            panic_with_error!(env, Error::AdminIsOperator);
         }
         new_admin.require_auth();
 
         let current_ledger = env.ledger().sequence();
-        let timelock: u32 = inst_get(&env, &DataKey::AdminTimelockLedgers, "timelock missing");
+        let timelock: u32 = inst_get(&env, &DataKey::AdminTimelockLedgers);
         let execute_after = current_ledger
             .checked_add(timelock)
-            .unwrap_or_else(|| panic!("timelock overflow"));
+            .unwrap_or_else(|| panic_with_error!(env, Error::Overflow));
 
         env.storage().instance().set(
             &DataKey::PendingAdminXfer,
@@ -756,13 +950,13 @@ impl VRFOracleContract {
             .instance()
             .get::<DataKey, Option<PendingAdminTransfer>>(&DataKey::PendingAdminXfer)
             .unwrap_or(None)
-            .unwrap_or_else(|| panic!("no pending admin transfer"));
+            .unwrap_or_else(|| panic_with_error!(env, Error::NoPendingAdminTransfer));
         if env.ledger().sequence() < pending.execute_after_ledger {
-            panic!("admin transfer timelock not elapsed");
+            panic_with_error!(env, Error::TimelockNotElapsed);
         }
         // The operator may have rotated since the proposal.
         if pending.new_admin == load_active_epoch(&env).1.oracle_address {
-            panic!("new admin must differ from operator");
+            panic_with_error!(env, Error::AdminIsOperator);
         }
 
         env.storage()
@@ -786,7 +980,7 @@ impl VRFOracleContract {
             .instance()
             .get::<DataKey, Option<PendingAdminTransfer>>(&DataKey::PendingAdminXfer)
             .unwrap_or(None)
-            .unwrap_or_else(|| panic!("no pending admin transfer"));
+            .unwrap_or_else(|| panic_with_error!(env, Error::NoPendingAdminTransfer));
         env.storage()
             .instance()
             .set::<DataKey, Option<PendingAdminTransfer>>(&DataKey::PendingAdminXfer, &None);
@@ -807,30 +1001,30 @@ impl VRFOracleContract {
     }
 
     pub fn drand_pk(env: Env) -> BytesN<192> {
-        inst_get(&env, &DataKey::DrandPK, "drand pk missing")
+        inst_get(&env, &DataKey::DrandPK)
     }
 
     pub fn drand_genesis_time(env: Env) -> u64 {
-        inst_get(&env, &DataKey::DrandGenesis, "genesis missing")
+        inst_get(&env, &DataKey::DrandGenesis)
     }
 
     pub fn drand_period(env: Env) -> u32 {
-        inst_get(&env, &DataKey::DrandPeriod, "period missing")
+        inst_get(&env, &DataKey::DrandPeriod)
     }
 
     pub fn round_offset(env: Env) -> u32 {
-        inst_get(&env, &DataKey::RoundOffset, "round offset missing")
+        inst_get(&env, &DataKey::RoundOffset)
     }
 
     pub fn fee(env: Env) -> (Address, i128) {
         (
-            inst_get(&env, &DataKey::FeeToken, "fee token missing"),
-            inst_get(&env, &DataKey::FeeAmount, "fee amount missing"),
+            inst_get(&env, &DataKey::FeeToken),
+            inst_get(&env, &DataKey::FeeAmount),
         )
     }
 
     pub fn current_epoch_id(env: Env) -> u32 {
-        inst_get(&env, &DataKey::ActiveEpochId, "active epoch missing")
+        inst_get(&env, &DataKey::ActiveEpochId)
     }
 
     pub fn epoch_data(env: Env, epoch_id: u32) -> EpochData {
@@ -852,6 +1046,25 @@ impl VRFOracleContract {
             .unwrap_or(None)
     }
 
+    /// The largest fee the admin can ever set.
+    pub fn max_fee(env: Env) -> i128 {
+        inst_get(&env, &DataKey::MaxFeeAmount)
+    }
+
+    pub fn pending_fee_change(env: Env) -> Option<PendingFeeChange> {
+        env.storage()
+            .instance()
+            .get(&DataKey::PendingFee)
+            .unwrap_or(None)
+    }
+
+    /// The fee escrowed for an open request (`None` once fulfilled or refunded).
+    pub fn request_fee(env: Env, request_id: u64) -> Option<i128> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::RequestFee(request_id))
+    }
+
     pub fn pending_admin_transfer(env: Env) -> Option<PendingAdminTransfer> {
         env.storage()
             .instance()
@@ -860,11 +1073,11 @@ impl VRFOracleContract {
     }
 
     pub fn contract_version(env: Env) -> u32 {
-        inst_get(&env, &DataKey::ContractVersion, "version missing")
+        inst_get(&env, &DataKey::ContractVersion)
     }
 
     pub fn admin(env: Env) -> Address {
-        inst_get(&env, &DataKey::Admin, "admin missing")
+        inst_get(&env, &DataKey::Admin)
     }
 
     pub fn timeout_rounds(_env: Env) -> u64 {
@@ -880,7 +1093,7 @@ impl VRFOracleContract {
             .storage()
             .persistent()
             .get(&DataKey::RequestRound(request_id))
-            .unwrap_or_else(|| panic!("request not found"));
+            .unwrap_or_else(|| panic_with_error!(env, Error::RequestNotFound));
         bump_persistent(&env, &DataKey::RequestRound(request_id));
         round
     }
@@ -913,7 +1126,7 @@ impl VRFOracleContract {
             .storage()
             .persistent()
             .get(&DataKey::RequestContext(request_id))
-            .unwrap_or_else(|| panic!("request not found"));
+            .unwrap_or_else(|| panic_with_error!(env, Error::RequestNotFound));
         bump_persistent(&env, &DataKey::RequestContext(request_id));
         context
     }
@@ -923,7 +1136,7 @@ impl VRFOracleContract {
             .storage()
             .persistent()
             .get(&DataKey::Proof(request_id))
-            .unwrap_or_else(|| panic!("proof not found"));
+            .unwrap_or_else(|| panic_with_error!(env, Error::ProofNotFound));
         bump_persistent(&env, &DataKey::Proof(request_id));
         proof
     }
@@ -950,7 +1163,7 @@ impl VRFOracleContract {
     /// Exactly uniform value in `[0, max)`. See [`reduce_uniform`].
     pub fn derive_random_in_range(env: Env, request_id: u64, max: u64) -> u64 {
         if max == 0 {
-            panic!("max must be > 0");
+            panic_with_error!(env, Error::MaxIsZero);
         }
         let beta = read_beta(&env, request_id);
         if max == 1 {
@@ -967,10 +1180,10 @@ impl VRFOracleContract {
     /// `request()`), otherwise whoever picks it can grind over the output.
     pub fn derive_range_for_domain(env: Env, request_id: u64, domain: Bytes, max: u64) -> u64 {
         if max == 0 {
-            panic!("max must be > 0");
+            panic_with_error!(env, Error::MaxIsZero);
         }
         if domain.len() > MAX_DERIVE_DOMAIN_LEN {
-            panic!("domain exceeds maximum length");
+            panic_with_error!(env, Error::DomainTooLong);
         }
         let beta = read_beta(&env, request_id);
         if max == 1 {
@@ -998,20 +1211,20 @@ impl VRFOracleContract {
         caller.require_auth();
 
         if !flag(&env, &DataKey::Fulfilled(request_id)) {
-            panic!("request not yet fulfilled");
+            panic_with_error!(env, Error::NotFulfilled);
         }
         if env
             .storage()
             .persistent()
             .has(&DataKey::CallbackContract(request_id))
         {
-            panic!("callback not yet delivered");
+            panic_with_error!(env, Error::CallbackNotDelivered);
         }
 
         let requester = load_requester(&env, request_id);
         let operator = load_epoch(&env, request_epoch_id(&env, request_id)).oracle_address;
         if caller != requester && caller != operator {
-            panic!("only requester or oracle can cleanup");
+            panic_with_error!(env, Error::NotRequesterOrOperator);
         }
 
         remove_if_exists(&env, &DataKey::Proof(request_id));
@@ -1039,7 +1252,7 @@ fn bump_instance(env: &Env) {
         .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND);
 }
 
-fn inst_get<V>(env: &Env, key: &DataKey, msg: &str) -> V
+fn inst_get<V>(env: &Env, key: &DataKey) -> V
 where
     V: soroban_sdk::TryFromVal<Env, Val>,
     V::Error: core::fmt::Debug,
@@ -1047,7 +1260,7 @@ where
     env.storage()
         .instance()
         .get(key)
-        .unwrap_or_else(|| panic!("{}", msg))
+        .unwrap_or_else(|| panic_with_error!(env, Error::InternalState))
 }
 
 /// A boolean marker that is only ever stored as `true`. Absent means false.
@@ -1056,9 +1269,9 @@ fn flag(env: &Env, key: &DataKey) -> bool {
 }
 
 fn require_admin(env: &Env, admin: &Address) {
-    let stored_admin: Address = inst_get(env, &DataKey::Admin, "admin missing");
+    let stored_admin: Address = inst_get(env, &DataKey::Admin);
     if *admin != stored_admin {
-        panic!("unauthorized: not admin");
+        panic_with_error!(env, Error::NotAdmin);
     }
     admin.require_auth();
 }
@@ -1071,13 +1284,13 @@ fn load_epoch(env: &Env, epoch_id: u32) -> EpochData {
         .storage()
         .persistent()
         .get(&DataKey::Epoch(epoch_id))
-        .unwrap_or_else(|| panic!("epoch not found"));
+        .unwrap_or_else(|| panic_with_error!(env, Error::EpochNotFound));
     bump_persistent(env, &DataKey::Epoch(epoch_id));
     epoch
 }
 
 fn load_active_epoch(env: &Env) -> (u32, EpochData) {
-    let active_id: u32 = inst_get(env, &DataKey::ActiveEpochId, "active epoch missing");
+    let active_id: u32 = inst_get(env, &DataKey::ActiveEpochId);
     (active_id, load_epoch(env, active_id))
 }
 
@@ -1086,7 +1299,7 @@ fn request_epoch_id(env: &Env, request_id: u64) -> u32 {
         .storage()
         .persistent()
         .get(&DataKey::RequestEpoch(request_id))
-        .unwrap_or_else(|| panic!("request not found"));
+        .unwrap_or_else(|| panic_with_error!(env, Error::RequestNotFound));
     bump_persistent(env, &DataKey::RequestEpoch(request_id));
     epoch_id
 }
@@ -1095,16 +1308,16 @@ fn load_requester(env: &Env, request_id: u64) -> Address {
     env.storage()
         .persistent()
         .get(&DataKey::Requester(request_id))
-        .unwrap_or_else(|| panic!("request not found"))
+        .unwrap_or_else(|| panic_with_error!(env, Error::RequestNotFound))
 }
 
 /// Panics unless the request is neither fulfilled nor refunded.
 fn ensure_open(env: &Env, request_id: u64) {
     if flag(env, &DataKey::Fulfilled(request_id)) {
-        panic!("already fulfilled");
+        panic_with_error!(env, Error::AlreadyFulfilled);
     }
     if flag(env, &DataKey::Refunded(request_id)) {
-        panic!("already refunded");
+        panic_with_error!(env, Error::AlreadyRefunded);
     }
 }
 
@@ -1116,18 +1329,31 @@ fn refund_internal(env: &Env, request_id: u64, requester: &Address) {
     remove_if_exists(env, &DataKey::RequestContext(request_id));
     remove_if_exists(env, &DataKey::CallbackContract(request_id));
     bump_instance(env);
-    transfer_fee(env, &env.current_contract_address(), requester);
+    let fee = take_request_fee(env, request_id);
+    transfer_fee(env, &env.current_contract_address(), requester, fee);
 }
 
-/// Move the per-request fee. The fee token is set at construction (expected to
-/// be a Stellar Asset Contract) and the amount is immutable, so the escrowed
-/// amount is always exactly `FeeAmount`.
-fn transfer_fee(env: &Env, from: &Address, to: &Address) {
-    let fee_amount: i128 = inst_get(env, &DataKey::FeeAmount, "fee amount missing");
+/// Read and clear the fee escrowed for a request. Each request records what it
+/// paid, so a later fee change never alters what an open request pays out or
+/// gets back.
+fn take_request_fee(env: &Env, request_id: u64) -> i128 {
+    let key = DataKey::RequestFee(request_id);
+    let fee: i128 = env
+        .storage()
+        .persistent()
+        .get(&key)
+        .unwrap_or_else(|| panic_with_error!(env, Error::InternalState));
+    env.storage().persistent().remove(&key);
+    fee
+}
+
+/// Move `fee_amount` of the fee token (set at construction, expected to be a
+/// Stellar Asset Contract).
+fn transfer_fee(env: &Env, from: &Address, to: &Address, fee_amount: i128) {
     if fee_amount <= 0 {
         return;
     }
-    let fee_token: Address = inst_get(env, &DataKey::FeeToken, "fee token missing");
+    let fee_token: Address = inst_get(env, &DataKey::FeeToken);
     let mut args = Vec::<Val>::new(env);
     args.push_back(from.into_val(env));
     args.push_back(to.into_val(env));
@@ -1142,8 +1368,8 @@ fn remove_if_exists(env: &Env, key: &DataKey) {
 }
 
 fn current_round(env: &Env) -> u64 {
-    let genesis: u64 = inst_get(env, &DataKey::DrandGenesis, "genesis missing");
-    let period: u32 = inst_get(env, &DataKey::DrandPeriod, "period missing");
+    let genesis: u64 = inst_get(env, &DataKey::DrandGenesis);
+    let period: u32 = inst_get(env, &DataKey::DrandPeriod);
     compute_current_round(env.ledger().timestamp(), genesis, period)
 }
 
@@ -1183,16 +1409,16 @@ fn is_g2_infinity_encoding(key: &BytesN<192>) -> bool {
     bytes[0] == 0x40 && bytes[1..].iter().all(|b| *b == 0)
 }
 
-fn validate_g2_public_key(env: &Env, key: &BytesN<192>, what: &str) {
+fn validate_g2_public_key(env: &Env, key: &BytesN<192>) {
     if is_g2_infinity_encoding(key) {
-        panic!("{} is the point at infinity", what);
+        panic_with_error!(env, Error::KeyIsInfinity);
     }
     if key.to_array() == BLS12_381_G2_GENERATOR {
-        panic!("{} must not be the G2 generator", what);
+        panic_with_error!(env, Error::KeyIsGenerator);
     }
     let point = Bls12381G2Affine::from_bytes(key.clone());
     if !env.crypto().bls12_381().g2_is_in_subgroup(&point) {
-        panic!("{} is not in the G2 subgroup", what);
+        panic_with_error!(env, Error::KeyNotInSubgroup);
     }
 }
 
@@ -1210,13 +1436,13 @@ pub fn pop_message(env: &Env, new_epoch_id: u32, new_pk: &BytesN<192>) -> Bytes 
 
 fn read_beta(env: &Env, request_id: u64) -> BytesN<32> {
     if !flag(env, &DataKey::Fulfilled(request_id)) {
-        panic!("request not yet fulfilled");
+        panic_with_error!(env, Error::NotFulfilled);
     }
     let beta: BytesN<32> = env
         .storage()
         .persistent()
         .get(&DataKey::Beta(request_id))
-        .unwrap_or_else(|| panic!("beta missing"));
+        .unwrap_or_else(|| panic_with_error!(env, Error::InternalState));
     bump_persistent(env, &DataKey::Beta(request_id));
     bump_persistent(env, &DataKey::Fulfilled(request_id));
     beta
@@ -1264,7 +1490,7 @@ fn derive_expected_alpha(
         .storage()
         .persistent()
         .get(&DataKey::RequestContext(request_id))
-        .unwrap_or_else(|| panic!("context missing"));
+        .unwrap_or_else(|| panic_with_error!(env, Error::InternalState));
     let mut input = Bytes::from_slice(env, ALPHA_DOMAIN);
     input.append(&env.current_contract_address().to_xdr(env));
     input.append(&u64_be_bytes(env, request_id));
@@ -1340,7 +1566,7 @@ fn allocate_request_id(env: &Env, requester: &Address) -> u64 {
         let candidate = u64::from_be_bytes(first);
         nonce = nonce
             .checked_add(1)
-            .unwrap_or_else(|| panic!("nonce overflow"));
+            .unwrap_or_else(|| panic_with_error!(env, Error::Overflow));
         if candidate != 0
             && !env
                 .storage()
@@ -1359,18 +1585,19 @@ fn request_internal(env: &Env, context: Bytes, requester: Address, with_callback
     requester.require_auth();
 
     if context.len() > MAX_CONTEXT_LEN {
-        panic!("context exceeds maximum length");
+        panic_with_error!(env, Error::ContextTooLong);
     }
 
     let (epoch_id, epoch) = load_active_epoch(env);
     if epoch.status != EpochStatus::Active {
-        panic!("active epoch not accepting requests");
+        panic_with_error!(env, Error::EpochNotActive);
     }
 
-    transfer_fee(env, &requester, &env.current_contract_address());
+    let fee: i128 = inst_get(env, &DataKey::FeeAmount);
+    transfer_fee(env, &requester, &env.current_contract_address(), fee);
 
     let id = allocate_request_id(env, &requester);
-    let offset: u32 = inst_get(env, &DataKey::RoundOffset, "round offset missing");
+    let offset: u32 = inst_get(env, &DataKey::RoundOffset);
     let required_round = current_round(env).saturating_add(offset as u64);
 
     let ps = env.storage().persistent();
@@ -1378,6 +1605,8 @@ fn request_internal(env: &Env, context: Bytes, requester: Address, with_callback
     ps.set(&DataKey::RequestContext(id), &context);
     ps.set(&DataKey::Requester(id), &requester);
     ps.set(&DataKey::RequestRound(id), &required_round);
+    ps.set(&DataKey::RequestFee(id), &fee);
+    bump_persistent(env, &DataKey::RequestFee(id));
     bump_persistent(env, &DataKey::RequestEpoch(id));
     bump_persistent(env, &DataKey::RequestContext(id));
     bump_persistent(env, &DataKey::Requester(id));
