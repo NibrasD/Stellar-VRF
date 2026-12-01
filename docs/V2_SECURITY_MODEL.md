@@ -1,10 +1,11 @@
 # Stellar-VRF V2: security model and operations
 
-Status: **not deployed.** This describes the V2 contract on the
-`v2/security-epochs` branch. The live Mainnet contract
-(`CAW6KECQ…UPRX`) is V1 and keeps the V1 trust model described in the README.
+This describes the contract on `main` (V2). It is validated on Testnet and
+**not yet deployed on Mainnet**; the launch steps are in
+[`MAINNET_LAUNCH.md`](MAINNET_LAUNCH.md). The first version of the contract
+(V1) is kept on the `v1` branch.
 
-## What changes for trust
+## Compared with the first version (V1)
 
 | | V1 | V2 |
 |---|---|---|
@@ -28,7 +29,10 @@ answer; it cannot pick an answer.
 - **The operator can withhold.** It learns the output a few seconds before it
   publishes it (once the drand round is out) and can decline to fulfill. The
   request is then refunded. This gives it no choice of output unless a consumer
-  re-requests for the same event (see the rules below).
+  re-requests for the same event (see the rules below). The admin can withhold
+  too, by revoking the request's key epoch before it is fulfilled; that is
+  public, stops the whole service until a rotation executes, and likewise only
+  leads to a refund.
 - **No one knows the output when the request is made**: it depends on a drand
   round that is published 9–12 s later.
 
@@ -50,7 +54,8 @@ operators).
 ## Roles
 
 - **Admin**: cold key or multisig Stellar account. Proposes/executes key
-  rotations, revokes epochs and proposes/executes admin transfers. Must
+  rotations, revokes epochs, changes the per-request fee (see below) and
+  proposes/executes admin transfers. Must
   differ from the operator (enforced). The admin **cannot change any result**:
   a rotation applies only to requests made after it executes, and revoking an
   epoch only makes its pending requests refundable (it can stop the service,
@@ -80,6 +85,33 @@ operators).
    anyone once the request's epoch is revoked. The fee always goes back to the
    requester.
 
+## Fee
+
+A request escrows the current fee in the fee token (native XLM). `fulfill()`
+pays it to the operator of the request's epoch; a refund returns it to the
+requester. Each request records the amount it escrowed, so a later fee change
+never alters what an open request pays out or gets back.
+
+The admin can change the fee with `propose_fee_change` → (admin timelock, 12 h
+minimum) → `execute_fee_change`. It applies only to requests made after it
+executes and can never exceed `max_fee()`, which is fixed at construction.
+`fee()` returns the current fee, `pending_fee_change()` a change that is on its
+way. A requester's authorization covers an exact amount, so a fee change
+between simulating and submitting a request makes that transaction fail, never
+pay more.
+
+## Errors
+
+Every refusal is a numbered contract error, visible on-chain as
+`Error(Contract, #N)`: for example `RequestNotFound` 1030, `AlreadyFulfilled`
+1031, `AlreadyRefunded` 1032, `NotFulfilled` 1033, `FulfillmentWindowClosed`
+1042, `TimeoutNotReached` 1060. The full list is the `Error` enum in
+`soroban-contract/src/lib.rs`; both SDKs name and explain them
+(`VrfContractError` in JS, `VrfError::Contract` in Rust). The numbers start at
+1001 so they cannot be mistaken for the fee token's errors (1–13), which a
+caller sees when a fee transfer fails, and they will never change: the contract
+is immutable.
+
 ## Rules for consumers
 
 - **Freeze everything the outcome depends on before calling `request()`.** The
@@ -103,6 +135,10 @@ operators).
   that call, not the consumer, so without it every request fails.
   `consumer-example` shows the exact code.
 - Domains passed to `derive_range_for_domain` must be fixed before `request()`.
+- Read `fee()` when you request; do not hard-code the amount.
+- The contract is immutable, so a new version is a new address. Let your admin
+  change the VRF address your contract uses, but never while one of your draws
+  is pending (`set_vrf_contract` in `consumer-example` refuses that).
 
 ## Key rotation runbook
 
@@ -137,7 +173,7 @@ Findings, fixes and verified properties: [`SECURITY_REVIEW_V2.md`](SECURITY_REVI
 
 ## Evidence
 
-- `soroban-contract/src/test.rs`: 74 tests. Every success path uses a real
+- `soroban-contract/src/test.rs`: 81 tests. Every success path uses a real
   drand quicknet beacon (round 32 427 720) and proofs generated with
   `@noble/curves`, recomputed on the Soroban host
   (`test_noble_vector_matches_host_computation`). Rotation keeps old requests
@@ -150,36 +186,7 @@ Findings, fixes and verified properties: [`SECURITY_REVIEW_V2.md`](SECURITY_REVI
 - `test_pop_from_operator_tool_accepted`: the PoP produced by `v2_lib.mjs` is
   accepted by the contract.
 
-## Testnet run (2026-11-13)
+## Testnet runs
 
-This run used the build **before** the security review. The review changed
-the fulfillment window and `alpha`; the re-deployed contract and the checks of
-those fixes are in [`SECURITY_REVIEW_V2.md`](SECURITY_REVIEW_V2.md).
-
-Contract `CDKQ3BGCJ3VRLYEHZB4QYE2RCLVQFPWALTXPC6N6VQIU2IG7NPPN7VGC`
-(WASM `269f040c…1442d36`), deployed with `v2_deploy.mjs` by a separate admin
-account; worker started with the chain-config check passing against V2 state.
-
-| Step | Transaction | Result |
-|---|---|---|
-| Deploy (admin + operator auth) | `363202095b476899ab3a21710fcaf38aba1378ad58d10755a9d52d27de737f0f` | epoch 1 active |
-| Request #1 via JS SDK | — | bound to epoch 1 |
-| Fulfill #1 | `2a8b9944b647bc8ecf439530f35968d4e7358ed6e39137d588db31bcc71d560d` | 20 s after request; on-chain `derive_random_in_range` = SDK offline value |
-| Consumer request #2 (callback, fee paid by the consumer contract) | `c7bbc88d3728b4ffad6f2f16bb0a326d39e86e87e8df8c7e00ae0c7135fc97ae` | |
-| Fulfill #2 (no consumer code) | `68b5ac7df0e8e5606dff62429c9e11d6894c0bc617f6ecd32d07698f90cd1271` | 58.28M CPU, same as #1 |
-| Deliver #2 (worker, separate tx) | `edb3ed848877f9ff615bd57d60b57e7d427f9e7039352e0621f9b6dddf638a1f` | consumer stored sample 38 |
-| Request #3, worker stopped; early refund | — | rejected (window not reached) |
-| Refund #3 after the window | `8b5e22db077ca87567d0cf729b71aab3aa95df44db787878bda7c2812722fdfc` | fee returned to requester |
-| Propose rotation to epoch 2 (PoP from `v2_rotate.mjs`) | `721d0a5c11131a11a14676c32e9e340afc23413a70def123c1a0ccec321f974c` | accepted; execute before the timelock rejected |
-| Request #4 (worker stopped, before `execute`) | — | bound to epoch 1 |
-| Execute rotation after the timelock | `4a0bd8f543d944f155a228555ddfe69a39dfada2f47f0c4dec10457b030bbca0` | epoch 2 active, epoch 1 superseded |
-| Worker restarted with new keys as current, old as `ORACLE_PREVIOUS_*`; reconciliation fulfills #4 | `550e213678a9434168cd9048efad1b14b763c63394ee9a57e177d2fb66119129` | proof with the **previous** (epoch 1) keys; fee paid to the epoch-1 operator |
-| Request #5 → fulfill | `daf12772e6d28e6b0a94563c06424a4b8bfa193829aef3ec1baa36f1736bfffc` | bound to epoch 2, **current** keys, fee to the epoch-2 operator |
-
-Issues the run found (fixed on this branch): `@stellar/stellar-sdk` 17.1.0
-cannot parse protocol-30 ledger headers (now ^17.4.0); the constructor's
-operator authorization is non-root and must be simulated with
-`record_allow_nonroot`; `consumer-example` could not pay a non-zero fee.
-
-Not yet done: an independent audit (an internal review is in
-`SECURITY_REVIEW_V2.md`).
+Every build was deployed and exercised on Testnet with a 2-of-3 multisig admin.
+The transactions are listed in [`SECURITY_REVIEW_V2.md`](SECURITY_REVIEW_V2.md).

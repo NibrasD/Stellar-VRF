@@ -10,7 +10,7 @@
 //! #[tokio::main]
 //! async fn main() -> Result<(), Box<dyn std::error::Error>> {
 //!     let client = VrfClient::new(VrfClientConfig {
-//!         contract_id: "CD5K4NNYNG3ZFCET24F3SL6MSYYRD5I2BSWW5K3LFQVIKYHRY2ICVIVX".into(),
+//!         contract_id: "C...".into(), // the V2 contract id
 //!         network: Network::Testnet,
 //!         secret_key: String::new(), // unused: read-only client
 //!     });
@@ -163,9 +163,10 @@ pub const CONTRACT_ERRORS: &[(u32, &str, &str)] = &[
     (1045, "VrfProofInvalid", "The VRF proof does not verify against the request's oracle key."),
     (1046, "BetaMismatch", "The proof's beta does not match its gamma."),
     (1050, "NoPendingCallback", "The request has no callback waiting for delivery (none was registered, or it was already delivered)."),
-    (1051, "ProofNotFound", "The proof is no longer stored (cleanup_proof was called). get_beta still works."),
+    (1051, "ProofNotFound", "The request is fulfilled but its proof was removed by cleanup_proof. get_beta still works."),
     (1052, "CallbackNotDelivered", "The callback has not been delivered yet."),
     (1053, "NotRequesterOrOperator", "Only the requester or the request's oracle operator may do this."),
+    (1054, "ContextRemoved", "The request exists but its context was removed (by a refund or by cleanup_proof)."),
     (1060, "TimeoutNotReached", "The request is still inside its fulfillment window and cannot be refunded yet."),
     (1061, "EpochNotRevoked", "emergency_refund is only for requests of a revoked key epoch; use timeout_refund."),
     (1070, "RotationPending", "A key rotation is already pending."),

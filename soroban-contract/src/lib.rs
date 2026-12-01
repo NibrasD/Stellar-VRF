@@ -221,6 +221,8 @@ pub enum Error {
     ProofNotFound = 1051,
     CallbackNotDelivered = 1052,
     NotRequesterOrOperator = 1053,
+    /// The request exists but its context was removed (refund or cleanup).
+    ContextRemoved = 1054,
 
     // ── Refunds ──────────────────────────────────────────────
     /// Still inside the fulfillment window: not refundable yet.
@@ -532,9 +534,7 @@ impl VRFOracleContract {
     /// worker or by the consumer itself. On success the callback is marked
     /// delivered and cannot run again.
     pub fn deliver(env: Env, request_id: u64) {
-        if !flag(&env, &DataKey::Fulfilled(request_id)) {
-            panic_with_error!(env, Error::NotFulfilled);
-        }
+        require_fulfilled(&env, request_id);
         let callback_contract: Address = env
             .storage()
             .persistent()
@@ -1121,17 +1121,23 @@ impl VRFOracleContract {
         cb.map(|addr| (addr, Symbol::new(&env, "on_vrf")))
     }
 
+    /// The context of a request. It is removed by a refund and by
+    /// `cleanup_proof` (`ContextRemoved`).
     pub fn get_context(env: Env, request_id: u64) -> Bytes {
+        load_requester(&env, request_id);
         let context: Bytes = env
             .storage()
             .persistent()
             .get(&DataKey::RequestContext(request_id))
-            .unwrap_or_else(|| panic_with_error!(env, Error::RequestNotFound));
+            .unwrap_or_else(|| panic_with_error!(env, Error::ContextRemoved));
         bump_persistent(&env, &DataKey::RequestContext(request_id));
         context
     }
 
+    /// The stored proof of a fulfilled request. `ProofNotFound` means the
+    /// request is fulfilled and its proof was removed by `cleanup_proof`.
     pub fn get_proof(env: Env, request_id: u64) -> BlsVrfProof {
+        require_fulfilled(&env, request_id);
         let proof: BlsVrfProof = env
             .storage()
             .persistent()
@@ -1210,9 +1216,7 @@ impl VRFOracleContract {
     pub fn cleanup_proof(env: Env, request_id: u64, caller: Address) {
         caller.require_auth();
 
-        if !flag(&env, &DataKey::Fulfilled(request_id)) {
-            panic_with_error!(env, Error::NotFulfilled);
-        }
+        require_fulfilled(&env, request_id);
         if env
             .storage()
             .persistent()
@@ -1434,10 +1438,27 @@ pub fn pop_message(env: &Env, new_epoch_id: u32, new_pk: &BytesN<192>) -> Bytes 
     msg
 }
 
-fn read_beta(env: &Env, request_id: u64) -> BytesN<32> {
-    if !flag(env, &DataKey::Fulfilled(request_id)) {
-        panic_with_error!(env, Error::NotFulfilled);
+/// Panics with the precise reason unless the request is fulfilled: refunded,
+/// unknown, or simply not fulfilled yet.
+fn require_fulfilled(env: &Env, request_id: u64) {
+    if flag(env, &DataKey::Fulfilled(request_id)) {
+        return;
     }
+    if flag(env, &DataKey::Refunded(request_id)) {
+        panic_with_error!(env, Error::AlreadyRefunded);
+    }
+    if !env
+        .storage()
+        .persistent()
+        .has(&DataKey::Requester(request_id))
+    {
+        panic_with_error!(env, Error::RequestNotFound);
+    }
+    panic_with_error!(env, Error::NotFulfilled);
+}
+
+fn read_beta(env: &Env, request_id: u64) -> BytesN<32> {
+    require_fulfilled(env, request_id);
     let beta: BytesN<32> = env
         .storage()
         .persistent()

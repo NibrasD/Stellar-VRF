@@ -28,7 +28,9 @@ operational key management, and formal verification.
 | D-1 | Design | The admin could replace the code (upgrade), so "nobody can bias" depended on the admin | **Removed**: contract is immutable |
 | L-4 | Low | Timelocks are counted in ledgers | Accepted, documented |
 | L-5 | Low | Pending proposals never expire | Accepted, documented |
-| I-1 … I-7 | Info | See below | Documented |
+| I-1 | Info → fixed | Failures were untyped: every refusal looked the same on-chain | **Fixed**: numbered errors |
+| D-2 | Design | The fee was fixed for the life of an immutable contract | **Changed**: admin-adjustable, capped, timelocked |
+| I-2 … I-7 | Info | See below | Documented |
 
 No finding allows forging an output, and none was found that lets the operator
 choose between outputs.
@@ -201,12 +203,37 @@ contract's code only if the contract itself calls the host function
 WASM import section and CI fails if that import (or an export named
 `*upgrade*`) is present. A fix to the contract ships as a new deployment.
 
+### D-2 — Adjustable fee (design change, 2026-12-01)
+
+With the code immutable, a fee fixed at construction could only be changed by
+deploying a new contract and moving every consumer. The admin can now propose
+a fee; it executes after the admin timelock, never exceeds `max_fee` (fixed at
+construction) and applies only to later requests. Each request stores the
+amount it escrowed (`RequestFee`), and `fulfill()` / refunds move exactly that
+amount, so no fee change can strand or overpay an open request
+(`test_fee_change_applies_only_to_later_requests`,
+`test_fee_change_cannot_touch_an_open_request_even_when_lowered_to_zero`,
+`test_fee_change_rules`). A fee change cannot affect any output. A requester's
+authorization covers an exact amount, so a change between simulation and
+submission fails the request rather than charging more.
+
 ### Informational
 
-- **I-1 Untyped errors.** The contract panics with strings, which the release
-  WASM does not carry: on-chain every failure is `Error(WasmVm, InvalidAction)`.
-  Clients cannot tell "already fulfilled" from "window closed". Recommended:
-  a `#[contracterror]` enum with `panic_with_error!`.
+- **I-1 Untyped errors (fixed, 2026-12-01).** The contract used to panic with
+  strings, which the release WASM does not carry: on-chain every failure was
+  `Error(WasmVm, InvalidAction)`, so a client could not tell "already
+  fulfilled" from "window closed", and the worker's rule for which failures
+  are final (matching on the panic text) never matched on a real network. This
+  had to be fixed before deployment because the contract is immutable. Every
+  refusal is now a `#[contracterror]` number (`Error(Contract, #N)`, starting
+  at 1001 so it cannot be confused with the fee token's 1–13). A lookup of an
+  unknown, refunded or cleaned-up request returns the precise reason
+  (`RequestNotFound`, `AlreadyRefunded`, `ProofNotFound`, `ContextRemoved`).
+  The SDKs and the web pages name and explain the errors; the worker classifies
+  `fulfill()` failures by number. Tests: `test_error_codes_are_stable`,
+  `test_callers_get_the_precise_reason`,
+  `test_late_fulfill_reports_window_closed_and_refund_reports_already_refunded`,
+  and one test per client that compares its table with the Rust enum.
 - **I-2 No re-entry.** Soroban prohibits contract re-entry, so `on_vrf` cannot
   call back into the VRF contract (for example to request the next draw or to
   call `derive_random_in_range`). Derive locally (see `consumer-example`) and
@@ -330,6 +357,29 @@ Immutable build (D-1), deployed by the same **2-of-3 multisig admin**
 | Consumer callback request | fulfilled (58.37M CPU, `0090008051e557e40d7b9deac92846f337a6a0fb3a2811c2c137f088fc304dc1`), then delivered separately (`040613f1f378239cd2bb98e45db4aebd4d54a39b4692a914f0c917bce61650a5`); consumer stored its sample |
 | Rotation proposed / cancelled with two signers | `7d731cedd999f49d52c454ccd5bb8618505c193a144af31ea40eb7f29601474d` / `ed0d0643523482dc3973d3f6765e30cc5f433040b9c00393766fe1594844ab10`; monitor raised the pending-rotation alert |
 
+Final build (typed errors, adjustable fee), same **2-of-3 multisig admin**
+(`CDBTBK5PDMRDPG4YWNAURU74C3FU2GABFCJBNJ3RLJV7LHS3D742DP3C`, WASM
+`03d59e42…a072f6`, 2026-12-01). Fee governance and the consumer callback were
+run on the build just before it (`CCGX5KMU…5LF3O`, WASM `c17c5ce4…fc93e7`),
+which differs only in the errors returned for unknown, refunded and
+cleaned-up requests.
+
+| Check | Result |
+|---|---|
+| Deploy with two signers | `d0c8564404ddff73baa9a44b38b782417a5527d94118fb8dcb26babdd82d394d` |
+| Plain request via the JS SDK | fulfilled after 19.5 s; on-chain derivation = SDK offline value |
+| Errors as a client sees them (JS SDK) | unknown id → `RequestNotFound` #1030; refund inside the window → `TimeoutNotReached` #1060; deliver before fulfillment → `NotFulfilled` #1033; refund after fulfillment → `AlreadyFulfilled` #1031; deliver without a callback → `NoPendingCallback` #1050 |
+| Web pages in a real browser (Chromium) against this contract | playground: request → result, proof explorer with the epoch key, verify, offline derivation = on-chain; dashboard: events listed; integration guide: live demo; no JavaScript errors; the pinned `@stellar/stellar-sdk` 17.4.0 passes its SRI hash |
+| Consumer contract with callback (`c17c5ce4…` build) | fulfilled `8d29604c8dbd0243159f11d8556bf92c9374bb73f4f25016f91430016eb4f19f`, delivered `4c12426bde97349c8367dcbb633dd0215cca10db0056167c5b09b293968a25b8`; consumer stored its sample |
+| Fee change proposed with one signer | rejected (`tx_bad_auth`) |
+| Fee change above `max_fee` | refused, `FeeOutOfRange` #1006 |
+| Fee change proposed with two signers | `981e64fd49005152a68381cffea017d4b188f98f49dfb267dfe98df4a5b3591c`; `execute` before the timelock refused (`TimelockNotElapsed` #1072); monitor raised the alert |
+| Fee change cancelled | `9d3508b787997ce0bb7b6c1ab9bcb9c612da4bb51028503fd806d32d30b2ca2a`; fee unchanged |
+| Code the network runs | WASM fetched from the chain: byte-identical to the build, no `update_current_contract_wasm` import |
+
+Not run on Testnet: executing a fee change (the timelock is at least 12 h); it
+is covered by the unit tests above.
+
 ## What would still be worth an outside look
 
-An independent review of the same code, typed contract errors (I-1), and higher worker throughput (M-1) before high-volume use.
+An independent review of the same code, and higher worker throughput (M-1) before high-volume use.

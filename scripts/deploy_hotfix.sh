@@ -10,7 +10,8 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORKER_DIR="${REPO_ROOT}/oracle-worker"
 PM2_APP="${PM2_APP:-oracle-primary}"
-ORACLE_ACCOUNT="GA6HYAVWPVOVB4XJHGUZSDHRVYOKLPU4JAHYPXZRSJWO2PM4HSCNKP5P"
+# Optional: the operator account (G...), for a balance warning before the restart.
+ORACLE_ACCOUNT="${ORACLE_ACCOUNT:-}"
 
 echo "==> Repo:   ${REPO_ROOT}"
 echo "==> Worker: ${WORKER_DIR}"
@@ -18,18 +19,20 @@ echo "==> pm2 app: ${PM2_APP}"
 
 cd "${WORKER_DIR}"
 
-# 1. Pre-flight: warn if the oracle balance is low.
-echo "==> Checking oracle XLM balance..."
-BAL="$(curl -s "https://horizon.stellar.org/accounts/${ORACLE_ACCOUNT}" \
-        | grep -o '"balance": "[0-9.]*"' | head -1 | grep -o '[0-9.]*' || echo "?")"
-echo "    Balance: ${BAL} XLM"
-if [ "${BAL}" != "?" ] && awk "BEGIN{exit !(${BAL} < 10)}"; then
-  echo "    ⚠  WARNING: balance < 10 XLM — fund the account before it runs out."
+# 1. Pre-flight: warn if the operator balance is low (only when ORACLE_ACCOUNT is set).
+if [ -n "${ORACLE_ACCOUNT}" ]; then
+  echo "==> Checking operator XLM balance..."
+  BAL="$(curl -s "https://horizon.stellar.org/accounts/${ORACLE_ACCOUNT}" \
+          | grep -o '"balance": "[0-9.]*"' | head -1 | grep -o '[0-9.]*' || echo "?")"
+  echo "    Balance: ${BAL} XLM"
+  if [ "${BAL}" != "?" ] && awk "BEGIN{exit !(${BAL} < 10)}"; then
+    echo "    ⚠  WARNING: balance < 10 XLM — fund the account before it runs out."
+  fi
 fi
 
 # 2. Ensure .env exists (do not overwrite).
 if [ ! -f .env ]; then
-  echo "    ⚠  No .env found in ${WORKER_DIR}. Copy .env.mainnet -> .env and set keys."
+  echo "    ⚠  No .env found in ${WORKER_DIR}. Copy .env.example -> .env and set the keys."
   exit 1
 fi
 
