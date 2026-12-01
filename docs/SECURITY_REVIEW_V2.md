@@ -235,6 +235,43 @@ amount, so no fee change can strand or overpay an open request
 authorization covers an exact amount, so a change between simulation and
 submission fails the request rather than charging more.
 
+### Second pass and automated tools (2026-12-01)
+
+A second review of the contract with fresh eyes (same reviewer, so still not
+independent), looking for anything that could not be corrected after an
+immutable deployment. It found no way to forge, choose or change an output.
+It did find deployment mistakes the constructor accepted silently, and fixed
+them:
+
+| ID | Finding | Fix |
+|---|---|---|
+| R-1 | `round_offset` had no upper bound. A request can be neither fulfilled nor refunded before its bound round, so a mistyped offset would have locked every requester's fee for that long. | `MAX_ROUND_OFFSET` = 200 rounds (10 min); `RoundOffsetAboveMaximum` |
+| R-2 | The timelocks had no upper bound. A huge value (seconds passed as ledgers, or one that overflows `ledger + timelock`) would have made key rotation, fee changes and admin transfer impossible for good. | `MAX_TIMELOCK_LEDGERS` = 518 400 (~30 days); `TimelockAboveMaximum` |
+| R-3 | A drand genesis in the future made the current round 0, so every request would have been bound to a round published years ago: its output computable before the request existed. | The constructor refuses a genesis after the ledger time; `InvalidDrandGenesis` |
+| R-4 | Revoking the active epoch cancelled a pending rotation, forcing a full new timelock of downtime even when a rotation was minutes from executable. | The pending rotation is kept; the admin can still cancel it |
+| R-5 | A callback request from an account (not a contract) could never be delivered and blocked `cleanup_proof` forever. | `request_with_callback` refuses a non-contract requester; `CallbackNotContract`. The JS SDK no longer offers a callback option |
+| R-6 | One path (`reduce_uniform`, probability < 2^-128) still trapped without a numbered error. | `DerivationFailed` |
+
+Also checked against the Soroban host source (soroban-env-host 26.1.3,
+`crypto/bls12_381.rs`): a G1/G2 point has exactly one accepted encoding (the
+compression and sort flags must be clear, the infinity flag requires all-zero
+bytes, and a field element at or above the modulus is rejected), and the
+pairing check verifies curve and subgroup membership of every input. So the
+bytes of `gamma` and of the drand signature are unique, and `beta` and `alpha`,
+which hash those bytes, cannot be varied by re-encoding a point.
+
+Automated tools:
+
+- **Scout** (CoinFabrik's static analyzer with Soroban detectors) and
+  **cargo-audit** (RustSec advisories) run in CI (`security-scan.yml`): on
+  every change to the contracts, weekly, and on demand. Their findings are
+  triaged below.
+- What these do not replace: a review by people who did not write the code.
+  The Stellar Development Foundation's Soroban Audit Bank funds audits by
+  professional firms for projects with a Stellar Community Fund award (a 5%
+  co-payment, refundable); that is the realistic route to an independent
+  audit for this project.
+
 ### Informational
 
 - **I-1 Untyped errors (fixed, 2026-12-01).** The contract used to panic with
@@ -397,6 +434,20 @@ cleaned-up requests.
 
 Not run on Testnet: executing a fee change (the timelock is at least 12 h); it
 is covered by the unit tests above.
+
+Build with the second-pass fixes (R-1 … R-6), same 2-of-3 multisig admin
+(`CBDBMCQBUZVAIV7TM2ZCE2P52YB4Y2GXFO2BIDZWB2SVUYYR3W6BCNWV`, WASM
+`2694f3fb…61cd97`, 2026-12-01):
+
+| Check | Result |
+|---|---|
+| Deploy tool with `ROUND_OFFSET=201` | refused before any transaction |
+| Deploy with two signers | `3e62e456f1be4f2e35628151e8e87019e06c441c9d83ddf73ceb9ca51c9f2f31` |
+| Plain request via the JS SDK | fulfilled after 19.8 s; on-chain derivation = SDK offline value |
+| 10 requests at once, worker with 4 channel accounts | all fulfilled 19.5–30.8 s after the burst started |
+| Consumer contract with callback | fulfilled, then delivered in a separate transaction `7d7243074b81258ea33f13db73c7b40f0c4eb3587db66a94cfadc92e2b812189`; consumer stored its sample |
+| Key rotation proposed (two signers) | `8f619fdf1f813462dff2df3f0c81e7bfb936072b4f56e405aca24ac93e9daecc` |
+| Fee change proposed (two signers) | `20d355d842804889a29eb6ae8ef5562e696ed4158d42e3c2165210155d376a57` |
 
 ## What would still be worth an outside look
 

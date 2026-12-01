@@ -77,6 +77,10 @@ const OFFSET = Number(process.env.ROUND_OFFSET ?? "4");
 const ROT_TL = Number(process.env.ROTATION_TIMELOCK_LEDGERS ?? "2880");
 if (process.env.UPGRADE_TIMELOCK_LEDGERS) throw new Error("UPGRADE_TIMELOCK_LEDGERS is gone (the contract is immutable); use ADMIN_TIMELOCK_LEDGERS");
 const ADM_TL = Number(process.env.ADMIN_TIMELOCK_LEDGERS ?? "8640");
+// The contract enforces these too; failing here saves a wasted upload.
+if (!(OFFSET >= 4 && OFFSET <= 200)) throw new Error("ROUND_OFFSET must be between 4 and 200 drand rounds");
+if (!(ROT_TL >= 2880 && ROT_TL <= 518400)) throw new Error("ROTATION_TIMELOCK_LEDGERS must be between 2880 and 518400 ledgers");
+if (!(ADM_TL >= 8640 && ADM_TL <= 518400)) throw new Error("ADMIN_TIMELOCK_LEDGERS must be between 8640 and 518400 ledgers");
 const WASM_PATH =
   process.env.WASM_PATH ??
   path.resolve(__dirname, "../soroban-contract/target/wasm32v1-none/release/soroban_vrf_oracle.wasm");

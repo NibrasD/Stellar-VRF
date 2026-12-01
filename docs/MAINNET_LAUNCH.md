@@ -142,7 +142,7 @@ reported as information instead of an alert (`fee` for a fee change).
 
 | Situation | Action |
 |---|---|
-| Operator key suspected stolen | `v2_rotate.mjs revoke <active epoch>` (2 signers, immediate). Pending requests become refundable at once; new requests stop until a rotation executes (~4 h). Then `propose` with new keys. A stolen operator key cannot choose outputs, only withhold. |
+| Operator key suspected stolen | `v2_rotate.mjs revoke <active epoch>` (2 signers, immediate). Pending requests become refundable at once; new requests stop until a rotation executes (~4 h). Then `propose` with new keys. A rotation that was already pending stays pending and can be executed when its own timelock ends; cancel it first if its keys are suspect too. A stolen operator key cannot choose outputs, only withhold. |
 | Unexpected `pending KEY ROTATION / FEE CHANGE / ADMIN TRANSFER` alert | Two admin signer keys were used without your knowledge. If you still control two signers, cancel it (`v2_rotate.mjs cancel`, `cancel-fee` or `cancel-admin-transfer`) and replace the signers. If you do not, you cannot stop it: tell users immediately; the timelock (~4 h for a rotation, ~12 h for an admin transfer) is their time to stop using the contract. Neither can change a result or the code. |
 | Worker down | Requests expire after 5 minutes and are refundable. Restart; it recovers open requests from recent events. |
 | Planned key rotation | Runbook in `V2_SECURITY_MODEL.md`. |

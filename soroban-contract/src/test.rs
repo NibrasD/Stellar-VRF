@@ -514,6 +514,27 @@ fn test_request_with_callback_wrong_fn_rejected() {
         .request_with_callback(&ctx(&t.env), &r, &r, &Symbol::new(&t.env, "steal"));
 }
 
+/// An account has no code to call: such a callback could never be delivered.
+#[test]
+fn test_request_with_callback_to_an_account_rejected() {
+    let t = setup();
+    let account = Address::from_str(
+        &t.env,
+        "GA6HYAVWPVOVB4XJHGUZSDHRVYOKLPU4JAHYPXZRSJWO2PM4HSCNKP5P",
+    );
+    assert_eq!(
+        t.client.try_request_with_callback(
+            &ctx(&t.env),
+            &account,
+            &account,
+            &Symbol::new(&t.env, "on_vrf")
+        ),
+        Err(Ok(code(Error::CallbackNotContract)))
+    );
+    // A plain request from an account is of course fine.
+    t.client.request(&ctx(&t.env), &account);
+}
+
 #[test]
 #[should_panic(expected = "Error(Contract, #1023)")] // EpochNotActive
 fn test_revoked_active_epoch_blocks_requests() {
@@ -1208,7 +1229,34 @@ fn test_many_rotations_with_abandoned_requests() {
 }
 
 #[test]
-fn test_revocation_survives_rotation_and_cancels_pending() {
+fn test_revoking_the_active_epoch_keeps_a_pending_rotation() {
+    let t = setup();
+    let sig = pop(&t, 2, &E2_SK, &E2_PK);
+    t.client.propose_key_rotation(
+        &t.admin,
+        &BytesN::from_array(&t.env, &E2_PK),
+        &Address::generate(&t.env),
+        &sig,
+    );
+    // Half-way through the timelock the active epoch's key is found compromised.
+    advance_ledgers(&t.env, MIN_ROTATION_TIMELOCK_LEDGERS / 2);
+    t.client.revoke_epoch(&t.admin, &1);
+    assert!(t.client.try_revoke_epoch(&t.admin, &1).is_err());
+    assert!(t.client.try_request(&ctx(&t.env), &requester(&t)).is_err());
+
+    // The rotation that was already on its way still stands: service resumes
+    // when ITS timelock ends, not a full timelock after the revocation.
+    assert_eq!(t.client.pending_rotation().unwrap().new_epoch_id, 2);
+    assert!(t.client.try_execute_key_rotation(&t.admin).is_err());
+    advance_ledgers(&t.env, MIN_ROTATION_TIMELOCK_LEDGERS / 2);
+    t.client.execute_key_rotation(&t.admin);
+    assert_eq!(t.client.epoch_status(&1), EpochStatus::Revoked);
+    assert_eq!(t.client.current_epoch_id(), 2);
+    t.client.request(&ctx(&t.env), &requester(&t));
+}
+
+#[test]
+fn test_pending_rotation_can_be_cancelled_after_a_revocation() {
     let t = setup();
     let sig = pop(&t, 2, &E2_SK, &E2_PK);
     t.client.propose_key_rotation(
@@ -1218,9 +1266,8 @@ fn test_revocation_survives_rotation_and_cancels_pending() {
         &sig,
     );
     t.client.revoke_epoch(&t.admin, &1);
-    assert!(t.client.pending_rotation().is_none(), "source revoked");
-    assert!(t.client.try_revoke_epoch(&t.admin, &1).is_err());
-
+    t.client.cancel_key_rotation(&t.admin);
+    assert!(t.client.pending_rotation().is_none());
     // A fresh proposal (epoch 3) from the revoked epoch restores service.
     let sig = pop(&t, 3, &E2_SK, &E2_PK);
     t.client.propose_key_rotation(
@@ -1357,7 +1404,9 @@ fn test_reduce_uniform_rejection_boundary() {
     let max = u64::MAX;
     let mut h = [0xffu8; 32];
     h[31] = 0x00; // second half != u128::MAX
-    let v = crate::reduce_uniform(&h, max);
+    let v = crate::reduce_uniform(&h, max).unwrap();
+    // Both halves equal to u128::MAX: the only input this bound rejects.
+    assert_eq!(crate::reduce_uniform(&[0xffu8; 32], max), None);
     let second = u128::from_be_bytes(h[16..32].try_into().unwrap());
     assert_eq!(v as u128, second % max as u128);
 }
@@ -1661,6 +1710,53 @@ fn test_fee_change_rules() {
 }
 
 #[test]
+#[should_panic(expected = "Error(Contract, #1011)")] // RoundOffsetAboveMaximum
+fn test_init_rejects_round_offset_above_max() {
+    try_construct(
+        false,
+        E1_PK,
+        FIX_DRAND_PK,
+        crate::MAX_ROUND_OFFSET + 1,
+        ROT,
+        ADM,
+    );
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #1012)")] // TimelockAboveMaximum
+fn test_init_rejects_rotation_timelock_above_max() {
+    try_construct(
+        false,
+        E1_PK,
+        FIX_DRAND_PK,
+        OFFSET,
+        crate::MAX_TIMELOCK_LEDGERS + 1,
+        ADM,
+    );
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #1012)")] // TimelockAboveMaximum
+fn test_init_rejects_admin_timelock_above_max() {
+    try_construct(
+        false,
+        E1_PK,
+        FIX_DRAND_PK,
+        OFFSET,
+        ROT,
+        crate::MAX_TIMELOCK_LEDGERS + 1,
+    );
+}
+
+/// `try_construct` runs at ledger time 0, which is before the drand genesis:
+/// with otherwise valid arguments the constructor must refuse.
+#[test]
+#[should_panic(expected = "Error(Contract, #1013)")] // InvalidDrandGenesis
+fn test_init_rejects_drand_genesis_in_the_future() {
+    try_construct(false, E1_PK, FIX_DRAND_PK, OFFSET, ROT, ADM);
+}
+
+#[test]
 #[should_panic(expected = "Error(Contract, #1006)")] // FeeOutOfRange
 fn test_init_rejects_fee_above_max() {
     setup_with_fee(MAX_FEE + 1);
@@ -1674,7 +1770,7 @@ fn test_init_rejects_fee_above_max() {
 /// the worker decode them. The contract is immutable, so they can never change.
 #[test]
 fn test_error_codes_are_stable() {
-    let expected: [(Error, u32); 47] = [
+    let expected: [(Error, u32); 52] = [
         (Error::NotAdmin, 1001),
         (Error::AdminIsOperator, 1002),
         (Error::TimelockBelowMinimum, 1003),
@@ -1685,10 +1781,14 @@ fn test_error_codes_are_stable() {
         (Error::KeyIsGenerator, 1008),
         (Error::KeyNotInSubgroup, 1009),
         (Error::OracleKeyEqualsDrandKey, 1010),
+        (Error::RoundOffsetAboveMaximum, 1011),
+        (Error::TimelockAboveMaximum, 1012),
+        (Error::InvalidDrandGenesis, 1013),
         (Error::CallbackFnNotOnVrf, 1020),
         (Error::CallbackNotRequester, 1021),
         (Error::ContextTooLong, 1022),
         (Error::EpochNotActive, 1023),
+        (Error::CallbackNotContract, 1024),
         (Error::RequestNotFound, 1030),
         (Error::AlreadyFulfilled, 1031),
         (Error::AlreadyRefunded, 1032),
@@ -1719,6 +1819,7 @@ fn test_error_codes_are_stable() {
         (Error::NoPendingFeeChange, 1079),
         (Error::MaxIsZero, 1090),
         (Error::DomainTooLong, 1091),
+        (Error::DerivationFailed, 1092),
         (Error::InternalState, 1100),
         (Error::Overflow, 1101),
         (Error::TimeoutNotReached, 1060),

@@ -169,7 +169,7 @@ docs/               security model, security review, launch checklist, operation
 ## Building and testing
 
 ```bash
-cd soroban-contract && cargo test          # 81 contract tests, real drand fixtures
+cd soroban-contract && cargo test          # 87 contract tests, real drand fixtures
 cd oracle-worker   && npm ci && npm test   # worker tests
 cd sdk/js          && npm ci && npm test   # SDK vectors and error table
 cd sdk/rust        && cargo test
