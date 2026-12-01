@@ -3,6 +3,7 @@
  * Reads from environment variables (.env file supported via dotenv).
  */
 
+import { parseChannelSecrets } from "./channels.js";
 import { config as loadDotenv } from "dotenv";
 import { fileURLToPath } from "url";
 import path from "path";
@@ -88,6 +89,21 @@ export const ORACLE_KEYS: OracleKeySet[] = ORACLE_PREVIOUS_KEYS
 // account whose balance the fee guard watches.
 export const ORACLE_KEYPAIR = ORACLE_CURRENT_KEYS.stellar;
 export const ORACLE_PUBLIC_KEY = ORACLE_KEYPAIR.publicKey();
+
+/**
+ * Optional channel accounts (comma-separated Stellar secrets): extra
+ * transaction sources so several fulfillments fit in one ledger. They only
+ * pay network fees; every call still needs the operator's signed
+ * authorization. See channels.ts. Keep each funded above
+ * CHANNEL_MIN_BALANCE_XLM (default 3); a channel below it is skipped.
+ */
+export const CHANNEL_KEYPAIRS = parseChannelSecrets(
+  process.env.CHANNEL_SECRETS,
+  ORACLE_KEYS.map((k) => k.stellar.publicKey())
+);
+export const CHANNEL_MIN_BALANCE_STROOPS = BigInt(
+  Math.round(parseFloat(optionalEnv("CHANNEL_MIN_BALANCE_XLM", "3")) * 1e7)
+);
 
 /**
  * After a successful fulfill of a callback request, also submit `deliver()`
@@ -226,6 +242,7 @@ export function printConfig(): void {
     console.log(`║ Previous:   ${ORACLE_PREVIOUS_KEYS.stellar.publicKey()} (old epoch requests)`);
   }
   console.log(`║ Deliver:    ${AUTO_DELIVER ? "auto (best effort)" : "off"}`);
+  console.log(`║ Sources:    operator${CHANNEL_KEYPAIRS.length ? ` + ${CHANNEL_KEYPAIRS.length} channel account(s)` : " only (about 1 fulfillment per ledger)"}`);
   console.log(`║ Network:    ${NETWORK_PASSPHRASE}`);
   console.log(`║ drand API:  ${DRAND_API_URL}`);
   console.log(

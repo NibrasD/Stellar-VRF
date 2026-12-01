@@ -15,6 +15,8 @@
  *   - the active key epoch is not Active (revoked: no new requests);
  *   - the admin account is not a multisig with a disabled master key;
  *   - the operator's XLM balance is below MONITOR_MIN_OPERATOR_XLM (default 20);
+ *   - a channel account listed in MONITOR_CHANNELS (comma-separated G…
+ *     addresses, public keys only) is below MONITOR_MIN_CHANNEL_XLM (default 5);
  *   - the contract instance / active epoch entry expire within
  *     MONITOR_MIN_TTL_DAYS (default 14): run ttl_extend.mjs.
  */
@@ -27,6 +29,9 @@ const NET = (process.env.NETWORK ?? "testnet").toLowerCase();
 const RPC = process.env.SOROBAN_RPC_URL || (NET === "mainnet" ? "https://mainnet.sorobanrpc.com" : "https://soroban-testnet.stellar.org");
 const CONTRACT = process.env.CONTRACT_ADDRESS;
 const MIN_XLM = Number(process.env.MONITOR_MIN_OPERATOR_XLM ?? "20");
+const MIN_CHANNEL_XLM = Number(process.env.MONITOR_MIN_CHANNEL_XLM ?? "5");
+const CHANNELS = (process.env.MONITOR_CHANNELS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+for (const c of CHANNELS) if (!/^G[A-Z2-7]{55}$/.test(c)) throw new Error("MONITOR_CHANNELS takes public keys (G…) only; never put a secret here");
 const MIN_TTL_DAYS = Number(process.env.MONITOR_MIN_TTL_DAYS ?? "14");
 const EXPECT = new Set((process.env.MONITOR_EXPECT ?? "").split(",").map((s) => s.trim()).filter(Boolean));
 const LEDGERS_PER_DAY = 17280;
@@ -47,6 +52,10 @@ export function evaluate(state, opts) {
   if (state.activeEpochStatus !== "Active") alerts.push(`active epoch ${state.activeEpochId} is ${state.activeEpochStatus}: new requests are refused`);
   for (const p of state.adminProblems) alerts.push(`admin ${state.admin}: ${p}`);
   if (state.operatorXlm < opts.minXlm) alerts.push(`operator ${state.operator} balance ${state.operatorXlm.toFixed(2)} XLM is below ${opts.minXlm}`);
+  for (const [addr, xlm] of Object.entries(state.channelXlm ?? {})) {
+    if (xlm === null) alerts.push(`channel ${addr} could not be read (does the account exist?)`);
+    else if (xlm < opts.minChannelXlm) alerts.push(`channel ${addr} balance ${xlm.toFixed(2)} XLM is below ${opts.minChannelXlm}: top it up`);
+  }
   for (const [name, days] of Object.entries(state.ttlDays)) {
     if (days < opts.minTtlDays) alerts.push(`${name} entry expires in ${days.toFixed(1)} days: run ttl_extend.mjs`);
   }
@@ -81,12 +90,17 @@ async function readState(server) {
   } catch (e) {
     adminProblems = [`cannot read the admin account: ${e.message}`];
   }
+  const channelXlm = {};
+  for (const c of CHANNELS) {
+    try { channelXlm[c] = Number((await server.getAccountEntry(c)).balance) / 1e7; } catch { channelXlm[c] = null; }
+  }
   const bal = operator.startsWith("G") ? Number((await server.getAccountEntry(operator)).balance) / 1e7 : Infinity;
   return {
     ledger,
     admin,
     operator,
     operatorXlm: bal,
+    channelXlm,
     activeEpochId: Number(inst.ActiveEpochId),
     activeEpochStatus: status,
     pendingRotation: inst.PendingRot ?? null,
@@ -104,7 +118,7 @@ async function readState(server) {
 async function main() {
   if (!CONTRACT) throw new Error("CONTRACT_ADDRESS is required");
   const state = await readState(new rpc.Server(RPC));
-  const { alerts, info } = evaluate(state, { expect: EXPECT, minXlm: MIN_XLM, minTtlDays: MIN_TTL_DAYS });
+  const { alerts, info } = evaluate(state, { expect: EXPECT, minXlm: MIN_XLM, minChannelXlm: MIN_CHANNEL_XLM, minTtlDays: MIN_TTL_DAYS });
   for (const l of info) console.log("info:  " + l);
   for (const l of alerts) console.log("ALERT: " + l);
   console.log(alerts.length ? `${alerts.length} alert(s)` : "all clear");

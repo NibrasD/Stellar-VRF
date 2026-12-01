@@ -17,7 +17,7 @@ operational key management, and formal verification.
 | ID | Severity | Finding | Status |
 |---|---|---|---|
 | H-1 | High | Requester could veto an output: a late `fulfill()` raced `timeout_refund()` | **Fixed** |
-| M-1 | Medium | Worker handled requests one at a time; a few cheap requests delayed everyone else's | **Fixed** (capacity limit remains, see below) |
+| M-1 | Medium | Worker handled requests one at a time; a few cheap requests delayed everyone else's | **Fixed**; capacity is now configurable (channel accounts) |
 | M-3 | Medium (availability) | Only one `request()` could succeed per ledger | **Fixed** |
 | M-2 | Medium (integration) | The output is public between `fulfill()` and `deliver()` | By design; **consumer rule documented** |
 | L-1 | Low | `alpha` was not bound to the contract or network | **Fixed** |
@@ -74,10 +74,28 @@ Only the on-chain submission is serialized, per signing account, because an
 account's transactions need consecutive sequence numbers. The worker also skips
 requests whose window has closed instead of paying for a doomed transaction.
 
-Remaining limit: one operator account submits about one `fulfill()` per ledger
-(~10 per minute). A sustained flood beyond that still expires requests (each
-flooding request pays the fee if fulfilled). Raising the limit needs several
-fulfillments per ledger (channel accounts); not implemented.
+One source account submits about one `fulfill()` per ledger (~12 per minute).
+**Channel accounts (2026-12-01)** raise that: the contract requires the
+operator's authorization, not that the operator sends the transaction, so
+extra accounts listed in `CHANNEL_SECRETS` act as transaction sources and fee
+payers while the operator signs a Soroban auth entry for each call. N channels
+plus the operator give N + 1 fulfillments per ledger; nothing in the contract
+changes. On Testnet, 15 requests submitted together were all fulfilled 20–32 s
+after the burst started with 4 channels (5 per ledger), against 19–55 s for 8
+requests without them.
+
+What a channel key can do: spend its own XLM on fees. It cannot fulfill
+without the operator's signature. What the operator signs: the worker does not
+sign what the RPC's simulation returns on faith. It signs only when there is
+exactly one auth entry, for the operator's own address, whose invocation is
+byte-identical to the `fulfill(request_id, proof)` call the worker built
+itself, with nothing nested under it; a malicious RPC cannot obtain a
+signature for, say, a token transfer (`channels.test.ts`). The signed entry
+expires after 24 ledgers and could at most be replayed to fulfill that same
+request with that same proof.
+
+A sustained flood beyond the configured capacity still expires requests; each
+flooding request pays the fee if fulfilled, and is only refunded if not.
 
 ### M-3 — One request per ledger (fixed)
 
@@ -382,4 +400,4 @@ is covered by the unit tests above.
 
 ## What would still be worth an outside look
 
-An independent review of the same code, and higher worker throughput (M-1) before high-volume use.
+An independent review of the same code.
