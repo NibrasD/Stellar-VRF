@@ -66,6 +66,9 @@
                 },
                 {
                   "u32": 8640
+                },
+                {
+                  "i128": "20000000"
                 }
               ]
             }
@@ -113,6 +116,9 @@
                 },
                 {
                   "u32": 8640
+                },
+                {
+                  "i128": "20000000"
                 }
               ]
             }
@@ -1270,6 +1276,18 @@
                       },
                       "val": {
                         "address": "CCABDO7UZXYE4W6GVSEGSNNZTKSLFQGKXXQTH6OX7M7GKZ4Z6CUJNGZN"
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "MaxFeeAmount"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "i128": "20000000"
                       }
                     },
                     {

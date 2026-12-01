@@ -21,7 +21,7 @@
  *
  * SCOPE: this validates the distributed-lock/failover mechanism. It does NOT by
  * itself prove a post-failover Mainnet `fulfill()`; see
- * docs/HA_FAILOVER_EVIDENCE.md for the two-host production drill.
+ * docs/v1/HA_FAILOVER_EVIDENCE.md for the two-host production drill.
  */
 import { RedisLease } from "./dist/redisLock.js";
 

@@ -238,7 +238,7 @@
         <h2>🔍 Proof Explorer</h2>
         <p>Enter a fulfilled request ID to inspect its full BLS-VRF proof. Data is fetched live from the Soroban RPC — no keypair required.</p>
         <label>Request ID</label>
-        <input type="number" id="proof-id" placeholder="e.g. 1" min="1" />
+        <input type="text" inputmode="numeric" pattern="[0-9]*" id="proof-id" placeholder="e.g. 12819282031553731624" autocomplete="off" />
         <button class="primary" onclick="exploreProof()">🔍 Fetch Proof</button>
         <div id="proof-result"></div>
       </div>
@@ -250,7 +250,7 @@
         <h2>✅ Verify On-Chain</h2>
         <p>Check whether a request has been fulfilled and its BLS12-381 pairing proof verified on-chain. The proof stays in contract storage until <code>cleanup_proof()</code> removes it or Soroban storage TTL archives it; the <code>fulfill</code> transaction remains the permanent record. The <code>Fulfilled</code> flag and <code>beta</code> survive <code>cleanup_proof()</code>.</p>
         <label>Request ID</label>
-        <input type="number" id="verify-id" placeholder="e.g. 1" />
+        <input type="text" inputmode="numeric" pattern="[0-9]*" id="verify-id" placeholder="e.g. 12819282031553731624" autocomplete="off" />
         <button class="primary" onclick="verifyOnChain()">✅ Check Fulfillment Status</button>
         <div class="output" id="verify-output" style="text-align:center;color:#374151">Enter a request ID to check</div>
       </div>
@@ -259,7 +259,7 @@
         <p>Reproduces the contract's <code>derive_random_in_range(request_id, max)</code> (v2: <code>sha256("VREP_DERIVE_V2" ‖ 0x02 ‖ request_id ‖ max ‖ beta)</code> with exact two-candidate rejection sampling) entirely in your browser. The range is inclusive: result = Min + derive_random_in_range(id, Max − Min + 1).
         Use <em>Derive</em> for a purely offline result, or <em>Derive &amp; compare with on-chain</em> to load the beta of a fulfilled request from the contract and check that the browser and <code>derive_random_in_range()</code> return the same value.</p>
         <label>Request ID</label>
-        <input type="number" id="cs-id" placeholder="e.g. 18" min="0" />
+        <input type="text" inputmode="numeric" pattern="[0-9]*" id="cs-id" placeholder="e.g. 12819282031553731624" autocomplete="off" />
         <label>Beta Output (hex, 64 chars — leave empty to load from chain)</label>
         <input type="text" id="cs-beta" placeholder="7f3ea1b2…" maxlength="64" />
         <label>Min</label>
@@ -277,22 +277,85 @@
   <!-- Stellar SDK is a UMD bundle: load via a classic <script> so it attaches
        window.StellarSdk. (Dynamic import() of a UMD file returns an empty module
        and breaks everything.) -->
-  <script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17.0.1/dist/stellar-sdk.min.js" integrity="sha384-xu9WTQfOrZ6fbncrpbNZ+8GtGj/eDV/Bx8vAY1cWmrQ4d/JaND3JpjA7bJ4+cnu0" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17.4.0/dist/stellar-sdk.min.js" integrity="sha384-XFLlFedMV0w1RG+x1e/VrR49BGtuDQzvn5/guUY+sDYOP/+yiKIVgBn8OuTH/eye" crossorigin="anonymous"></script>
   <!-- Freighter wallet API (UMD, exposes window.freighterApi). Pinned + SRI. -->
   <script src="https://cdn.jsdelivr.net/npm/@stellar/freighter-api@6.0.1/build/index.min.js" integrity="sha384-PBwq0JVfqy16Z6jvKJPx93jpStXbwF2oWvsRTODkvE/3hOX5zmLvAuMiKgAaxe2b" crossorigin="anonymous"></script>
     <script>
     function esc(s){const d=document.createElement('div');d.textContent=s;return d.innerHTML;}
     // -- Constants ──────────────────────────────────────────────────────────────
+    // The V2 contract addresses. Empty = not deployed on that network yet.
+    // scripts/set_contract.sh fills these in every page at once.
+    const MAINNET_CONTRACT = ""; // @@MAINNET_V2_CONTRACT@@
+    const TESTNET_CONTRACT = ""; // @@TESTNET_V2_CONTRACT@@
+    // The VRF contract's typed errors (`Error(Contract, #N)`), same table as the JS SDK.
+    const VRF_ERRORS = {
+      1001: ["NotAdmin", "The caller is not the contract admin."],
+      1002: ["AdminIsOperator", "The admin and the oracle operator must be different addresses."],
+      1003: ["TimelockBelowMinimum", "A timelock is below the contract's minimum."],
+      1004: ["InvalidDrandPeriod", "The drand period must be greater than zero."],
+      1005: ["RoundOffsetBelowMinimum", "The round offset is below the contract's minimum."],
+      1006: ["FeeOutOfRange", "The fee is negative or above the maximum fixed at deployment."],
+      1007: ["KeyIsInfinity", "A BLS public key is the point at infinity."],
+      1008: ["KeyIsGenerator", "A BLS public key is the G2 generator."],
+      1009: ["KeyNotInSubgroup", "A BLS public key is not in the G2 subgroup."],
+      1010: ["OracleKeyEqualsDrandKey", "The oracle key must differ from the drand key."],
+      1020: ["CallbackFnNotOnVrf", "The callback function must be 'on_vrf'."],
+      1021: ["CallbackNotRequester", "The callback contract must be the requester."],
+      1022: ["ContextTooLong", "The context is longer than 1024 bytes."],
+      1023: ["EpochNotActive", "The oracle's active key epoch is revoked; new requests are refused until a key rotation executes."],
+      1030: ["RequestNotFound", "No request with this id exists."],
+      1031: ["AlreadyFulfilled", "The request is already fulfilled."],
+      1032: ["AlreadyRefunded", "The request was refunded."],
+      1033: ["NotFulfilled", "The request is not fulfilled yet."],
+      1040: ["EpochRevoked", "The request's key epoch is revoked; the request can only be refunded (emergency_refund)."],
+      1041: ["RoundMismatch", "The proof is for a different drand round than the one bound to the request."],
+      1042: ["FulfillmentWindowClosed", "The fulfillment deadline has passed; the request can only be refunded."],
+      1043: ["DrandSignatureInvalid", "The drand signature does not verify."],
+      1044: ["AlphaMismatch", "The proof's alpha does not match the request."],
+      1045: ["VrfProofInvalid", "The VRF proof does not verify against the request's oracle key."],
+      1046: ["BetaMismatch", "The proof's beta does not match its gamma."],
+      1050: ["NoPendingCallback", "The request has no callback waiting for delivery (none was registered, or it was already delivered)."],
+      1051: ["ProofNotFound", "The request is fulfilled but its proof was removed by cleanup_proof. get_beta still works."],
+      1052: ["CallbackNotDelivered", "The callback has not been delivered yet."],
+      1053: ["NotRequesterOrOperator", "Only the requester or the request's oracle operator may do this."],
+      1054: ["ContextRemoved", "The request exists but its context was removed (by a refund or by cleanup_proof)."],
+      1060: ["TimeoutNotReached", "The request is still inside its fulfillment window and cannot be refunded yet."],
+      1061: ["EpochNotRevoked", "emergency_refund is only for requests of a revoked key epoch; use timeout_refund."],
+      1070: ["RotationPending", "A key rotation is already pending."],
+      1071: ["NoPendingRotation", "No key rotation is pending."],
+      1072: ["TimelockNotElapsed", "The timelock has not elapsed yet."],
+      1073: ["PopInvalid", "The BLS proof of possession does not verify."],
+      1074: ["EpochNotFound", "No key epoch with this id exists."],
+      1075: ["EpochAlreadyRevoked", "The key epoch is already revoked."],
+      1076: ["AdminTransferPending", "An admin transfer is already pending."],
+      1077: ["NoPendingAdminTransfer", "No admin transfer is pending."],
+      1078: ["FeeChangePending", "A fee change is already pending."],
+      1079: ["NoPendingFeeChange", "No fee change is pending."],
+      1090: ["MaxIsZero", "max must be greater than zero."],
+      1091: ["DomainTooLong", "The derivation domain is longer than 64 bytes."],
+      1100: ["InternalState", "Contract state that must exist is missing (possibly archived; restore it and retry)."],
+      1101: ["Overflow", "A counter overflowed."],
+    };
+    // Turn a raw simulation error into a readable reason.
+    function explainError(err) {
+      const text = typeof err === "string" ? err : (err && err.message) || String(err);
+      const m = /Error\(Contract, #(\d+)\)/.exec(text);
+      if (!m) return text.split("\n")[0];
+      const known = VRF_ERRORS[Number(m[1])];
+      return known
+        ? `${known[0]} (#${m[1]}): ${known[1]}`
+        : `Contract error #${m[1]} from a contract the VRF contract called (the fee token: check your balance; or a consumer's on_vrf).`;
+    }
     const NETWORKS = {
       testnet: {
-        contract: "CD5K4NNYNG3ZFCET24F3SL6MSYYRD5I2BSWW5K3LFQVIKYHRY2ICVIVX",
+        contract: TESTNET_CONTRACT,
         soroban: "https://soroban-testnet.stellar.org",
         explorer: "https://stellar.expert/explorer/testnet",
         passphrase: "Test SDF Network ; September 2015",
         friendbot: "https://friendbot.stellar.org",
       },
       mainnet: {
-        contract: "CAW6KECQMHRTX2GS3JVHWBMOB5JNNOHNOCE635RQS4SWJ72YF56EUPRX",
+        contract: MAINNET_CONTRACT,
         soroban: "https://mainnet.sorobanrpc.com",
         explorer: "https://stellar.expert/explorer/public",
         passphrase: "Public Global Stellar Network ; September 2015",
@@ -313,6 +376,7 @@
       document.getElementById("secret-key").value = "";
 
       const isMainnet = net === "mainnet";
+      const deployed = !!NETWORK.contract;
 
       // Update button styles
       document.getElementById("btn-testnet").style.cssText =
@@ -321,15 +385,18 @@
         `padding:7px 16px;border-radius:8px;border:1px solid ${isMainnet?"#dc2626":"#1e3a5f"};background:${isMainnet?"#7f1d1d":"#111827"};color:${isMainnet?"#fca5a5":"#94a3b8"};font-size:0.82rem;cursor:pointer;font-family:Inter,sans-serif`;
 
       // Update info box
-      document.getElementById("network-info-box").innerHTML = isMainnet
-        ? `🔴 <strong>Stellar Mainnet</strong> — submitting a request spends real XLM (0.2 XLM fee plus network fee).
+      const contractLine = `<div style="margin-top:6px">Contract: <code style="color:#86efac;font-size:0.78rem">${esc(NETWORK.contract)}</code> · request fee: <span id="fee-display">…</span></div>`;
+      document.getElementById("network-info-box").innerHTML = !deployed
+        ? `ℹ️ Stellar VRF V2 is <strong>not deployed on ${isMainnet ? "Mainnet" : "Testnet"} yet</strong>. Select the other network.`
+        : isMainnet
+        ? `🔴 <strong>Stellar Mainnet</strong> — submitting a request spends real XLM (the request fee plus the network fee).
            Mainnet transactions are signed <strong>only with the Freighter wallet</strong>; this page never accepts a Mainnet secret key.
-           Reading proofs and verifying results needs no account.
-           Contract: <code style="color:#86efac;font-size:0.78rem">CAW6KECQMHRTX2GS3JVHWBMOB5JNNOHNOCE635RQS4SWJ72YF56EUPRX</code>`
+           Reading proofs and verifying results needs no account.${contractLine}`
         : `⚠️ Connected to <strong>Stellar Testnet</strong>. Connect Freighter (set to Testnet), or use a throwaway Testnet key.
            Need a funded testnet account?
-           <a class="tx-link" href="https://laboratory.stellar.org/#account-creator?network=test" target="_blank" rel="noopener noreferrer">Create on Stellar Lab ↗</a>
+           <a class="tx-link" href="https://laboratory.stellar.org/#account-creator?network=test" target="_blank" rel="noopener noreferrer">Create on Stellar Lab ↗</a>${contractLine}
            <div style="margin-top:6px;font-size:0.75rem;color:#94a3b8">Note: Stellar Testnet is periodically reset by SDF. Contract addresses may change after resets, and the Testnet oracle runs on a best-effort basis.</div>`;
+      if (deployed) showFee();
 
       // Update keypair section
       // Secret-key entry is Testnet-only: hide it entirely on Mainnet.
@@ -414,7 +481,20 @@
       return server;
     }
 
+    // The fee a request pays right now (the admin can change it, within a
+    // maximum fixed at deployment and only after a timelock).
+    async function showFee() {
+      const el = () => document.getElementById("fee-display");
+      try {
+        const [, amount] = await simulate("fee", []);
+        const pending = await simulate("pending_fee_change", []);
+        const xlm = (n) => (Number(n) / 1e7).toString() + " XLM";
+        if (el()) el().textContent = xlm(amount) + (pending ? ` (changing to ${xlm(pending.new_fee_amount)} after ledger ${pending.execute_after_ledger})` : "");
+      } catch (e) { if (el()) el().textContent = "unavailable"; }
+    }
+
     async function simulate(fnName, args) {
+      if (!CONTRACT()) throw new Error("Stellar VRF V2 is not deployed on this network yet.");
       ensureServer();
       const account = new Account(READ_ONLY_SOURCE, "0");
       const tx = new TransactionBuilder(account, {
@@ -423,11 +503,12 @@
         contract: CONTRACT(), function: fnName, args,
       })).setTimeout(30).build();
       const sim = await server.simulateTransaction(tx);
-      if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
+      if (rpc.Api.isSimulationError(sim)) throw new Error(explainError(sim.error));
       return sim.result?.retval ? scValToNative(sim.result.retval) : null;
     }
 
     async function submitTx(fnName, args, logId) {
+      if (!CONTRACT()) throw new Error("Stellar VRF V2 is not deployed on this network yet.");
       ensureServer();
       const account = await server.getAccount(signer.address);
       const tx = new TransactionBuilder(account, {
@@ -437,7 +518,7 @@
       })).setTimeout(120).build();
 
       const sim = await server.simulateTransaction(tx);
-      if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
+      if (rpc.Api.isSimulationError(sim)) throw new Error(explainError(sim.error));
 
       if (signer.kind === "Freighter") addLog(logId, "Approve the transaction in Freighter…", "info");
       const prepared = await signer.sign(rpc.assembleTransaction(tx, sim).build());
@@ -553,7 +634,8 @@
 
         // Extract request ID from return value
         const rv = extractReturnValue(txResult);
-        const requestId = rv != null ? BigInt(rv) : 1n;
+        if (rv == null) throw new Error("The request transaction returned no request id");
+        const requestId = BigInt(rv);
         addLog("random-log", `Request ID: ${requestId}`, "success");
         output.innerHTML = `<span class="spinner"></span> Request #${esc(String(requestId))} submitted. Waiting for oracle…`;
 
@@ -568,7 +650,7 @@
           output.innerHTML = `<span class="spinner"></span> Request #${esc(String(requestId))} — waiting for oracle… (${(i + 1) * 3}s)`;
         }
 
-        if (!fulfilled) throw new Error("Oracle did not fulfill within timeout");
+        if (!fulfilled) throw new Error(`The oracle did not fulfill request ${requestId} in time. After the 5-minute fulfillment window the fee can be refunded with timeout_refund(${requestId}); do not request again for the same draw.`);
         addLog("random-log", `Oracle fulfilled request #${requestId} ✓`, "success");
 
         // derive_random_in_range(request_id, max) → [0, max), exactly uniform.
@@ -589,19 +671,33 @@
           <div class="result-label">Range [${esc(String(minVal))} – ${esc(String(maxVal))}] — verified on Stellar</div>
           <div style="color:#6b7280;font-size:0.72rem;margin-top:8px">Request ID: #${esc(String(requestId))} | Context: ${esc(ctx)}</div>`;
       } catch(e) {
-        output.innerHTML = `<div style="color:#fca5a5">⚠️  ${esc(e.message)}</div>`;
+        output.innerHTML = `<div style="color:#fca5a5">⚠️ ${esc(e.message)}</div>`;
         addLog("random-log", `Error: ${esc(e.message)}`, "error");
       } finally { btn.disabled = false; }
     };
 
+    // Request ids are 64-bit numbers (not sequential): read them as text so no
+    // digit is lost to floating point.
+    function readRequestId(inputId) {
+      const raw = document.getElementById(inputId).value.trim();
+      if (!/^[0-9]+$/.test(raw)) throw new Error("Enter a request ID (digits only)");
+      const id = BigInt(raw);
+      if (id > (1n << 64n) - 1n) throw new Error("A request ID is at most 20 digits (u64)");
+      return id;
+    }
+
     // ── Proof Explorer ─────────────────────────────────────────────────────────
     window.exploreProof = async function() {
-      const id = BigInt(document.getElementById("proof-id").value || 1);
       const result = document.getElementById("proof-result");
-      result.innerHTML = `<div style="color:#93c5fd;margin-top:12px"><span class="spinner"></span> Fetching proof #${esc(String(id))} from Soroban RPC…</div>`;
       try {
+        const id = readRequestId("proof-id");
+        result.innerHTML = `<div style="color:#93c5fd;margin-top:12px"><span class="spinner"></span> Fetching proof #${esc(String(id))} from Soroban RPC…</div>`;
         const proof = await simulate("get_proof", [nativeToScVal(id, { type: "u64" })]);
         if (!proof) throw new Error("Request not found or not yet fulfilled");
+        // V2: the oracle key is not part of the proof. It is the key of the
+        // epoch the request was bound to when it was made.
+        const epochId = await simulate("request_epoch", [nativeToScVal(id, { type: "u64" })]);
+        const epoch = await simulate("epoch_data", [nativeToScVal(epochId, { type: "u32" })]);
 
         const toHex = v => {
           if (v instanceof Uint8Array || Buffer.isBuffer(v))
@@ -615,7 +711,7 @@
           <div class="proof-grid">
             <div class="pf"><div class="name">Alpha Seed (32 bytes)</div>
               <div class="val">${esc(toHex(proof.alpha_seed))}</div>
-              <div class="desc">sha256(request_id ‖ context ‖ drand_round ‖ sha256(drand_sig))</div></div>
+              <div class="desc">sha256("STELLAR_VRF_ALPHA_V2" ‖ contract ‖ request_id ‖ context ‖ drand_round ‖ sha256(drand_sig) ‖ epoch_id)</div></div>
             <div class="pf"><div class="name">Beta Output (32 bytes)</div>
               <div class="val">${esc(toHex(proof.beta_output))}</div>
               <div class="desc">The verifiable random output: sha256(BETA_DOMAIN ‖ gamma)</div></div>
@@ -625,9 +721,9 @@
             <div class="pf"><div class="name">drand Round</div>
               <div class="val">${esc(String(proof.drand_round))}</div>
               <div class="desc">BLS12-381 quicknet beacon round used</div></div>
-            <div class="pf"><div class="name">Oracle Public Key (192 bytes)</div>
-              <div class="val">${proof.public_key ? esc(toHex(proof.public_key).slice(0,40)) + "…" : "(V2: read from the request's key epoch)"}</div>
-              <div class="desc">G2 point — verifiable identity of oracle</div></div>
+            <div class="pf"><div class="name">Oracle Public Key (192 bytes) — key epoch ${esc(String(epochId))}</div>
+              <div class="val">${esc(toHex(epoch.oracle_bls_pk).slice(0,40))}…</div>
+              <div class="desc">G2 point. Fixed for this request when it was made: a later key rotation cannot change its result.</div></div>
             <div class="pf"><div class="name">drand Signature (96 bytes)</div>
               <div class="val">${esc(toHex(proof.drand_signature).slice(0,40))}…</div>
               <div class="desc">BLS signature from drand quicknet chain</div></div>
@@ -642,13 +738,16 @@
 
     // ── Verify (on-chain via is_fulfilled + get_proof) ─────────────────────────
     window.verifyOnChain = async function() {
-      const id = BigInt(document.getElementById("verify-id").value || 1);
       const output = document.getElementById("verify-output");
-      output.innerHTML = `<span class="spinner"></span> Checking request #${esc(String(id))}…`;
       try {
+        const id = readRequestId("verify-id");
+        output.innerHTML = `<span class="spinner"></span> Checking request #${esc(String(id))}…`;
         const fulfilled = await simulate("is_fulfilled", [nativeToScVal(id, { type: "u64" })]);
         if (!fulfilled) {
-          output.innerHTML = `<div style="color:#fbbf24">⏳ Request #${esc(String(id))} is not yet fulfilled</div>`;
+          const refunded = await simulate("is_refunded", [nativeToScVal(id, { type: "u64" })]);
+          output.innerHTML = refunded
+            ? `<div style="color:#fbbf24">↩ Request #${esc(String(id))} was refunded: the oracle did not fulfill it in time. It has no result.</div>`
+            : `<div style="color:#fbbf24">⏳ Request #${esc(String(id))} is not fulfilled (or does not exist)</div>`;
           return;
         }
         output.innerHTML = `<div style="color:#86efac;font-size:1rem">✅ Request #${esc(String(id))} is fulfilled</div>
@@ -724,6 +823,7 @@
       try {
         const idRaw = document.getElementById("cs-id").value.trim();
         if (idRaw === "") throw new Error("Enter the request ID (it is bound into the derivation hash)");
+        if (!/^[0-9]+$/.test(idRaw)) throw new Error("The request ID must be digits only");
         const requestId = BigInt(idRaw);
         const min = BigInt(document.getElementById("cs-min").value || 1);
         const max = BigInt(document.getElementById("cs-max").value || 100);
@@ -767,11 +867,10 @@
 
     function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
-    // Default to Mainnet on load. This is a production oracle, so the live
-    // contract is what visitors should see first. Calling switchNetwork() (rather
-    // than only setting NETWORK) keeps the button highlighting and the network
-    // warning banner in sync with the actually selected network.
-    switchNetwork("mainnet");
+    // Default to Mainnet once V2 is deployed there, otherwise Testnet. Calling
+    // switchNetwork() (rather than only setting NETWORK) keeps the button
+    // highlighting and the network banner in sync with the selected network.
+    switchNetwork(MAINNET_CONTRACT || !TESTNET_CONTRACT ? "mainnet" : "testnet");
   </script>
 </body>
 </html>

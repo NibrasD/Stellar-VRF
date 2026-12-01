@@ -10,17 +10,21 @@ reproduces derivations offline, but cannot submit transactions (see *Scope* belo
 
 Randomness comes from the [drand](https://drand.love) quicknet beacon and is proven
 with a **BLS12-381 pairing check executed on-chain**, so every result is publicly
-auditable. Each request is bound to a *future* drand round, so with the registered
-keys unchanged the oracle can neither predict nor bias the outcome.
+auditable.
 
-> **Trust assumption:** the oracle account can rotate the oracle and drand keys
-> (`rotate_oracle_keys` / `rotate_drand_pk`), and `fulfill()` verifies against the
-> keys registered *at fulfillment time*. Whoever controls that account can therefore
-> bias outputs. Watch for `rotate_ok` / `rotate_dk` events. See
-> [THREAT_MODEL.md](https://github.com/NibrasD/Stellar-VRF/blob/main/docs/THREAT_MODEL.md).
+> **What is guaranteed:** no one can choose or change a result — not the oracle
+> operator, not the contract admin, not the requester. A request is bound, when it
+> is made, to the oracle key active at that moment and to a drand round published
+> 9–12 seconds later; the drand key is fixed and the contract code is immutable.
+> **What is not:** the operator can fail to answer. The request is then refundable
+> after 5 minutes, and your application must cancel the draw instead of requesting
+> again. See the
+> [security model](https://github.com/NibrasD/Stellar-VRF/blob/main/docs/V2_SECURITY_MODEL.md).
 
-**Live on Stellar Mainnet:**
-[`CAW6KECQMHRTX2GS3JVHWBMOB5JNNOHNOCE635RQS4SWJ72YF56EUPRX`](https://stellar.expert/explorer/public/contract/CAW6KECQMHRTX2GS3JVHWBMOB5JNNOHNOCE635RQS4SWJ72YF56EUPRX)
+**Version 3.x is for the V2 contract.** Mainnet contract id:
+`CONTRACT_ID_AFTER_MAINNET_DEPLOYMENT` (the current address is always in the
+[repository README](https://github.com/NibrasD/Stellar-VRF#deployments)).
+Version 2.x is for the earlier V1 contract and does not work with V2.
 
 ## Installation
 
@@ -77,7 +81,7 @@ use stellar_vrf_sdk::{VrfClient, VrfClientConfig, Network};
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = VrfClient::new(VrfClientConfig {
-        contract_id: "CAW6KECQMHRTX2GS3JVHWBMOB5JNNOHNOCE635RQS4SWJ72YF56EUPRX".into(),
+        contract_id: "CONTRACT_ID_AFTER_MAINNET_DEPLOYMENT".into(),
         network: Network::Mainnet,
         secret_key: String::new(), // unused: this client is read-only
     });
@@ -119,8 +123,19 @@ let fulfills = client.get_fulfill_events(latest.saturating_sub(1000), 20).await?
 
 ### Error type
 
-All fallible calls return `Result<_, VrfError>`, covering RPC failures, a
-not-yet-fulfilled request (`NotFulfilled`) and polling timeouts (`Timeout`).
+All fallible calls return `Result<_, VrfError>`, covering RPC failures, polling
+timeouts (`Timeout`) and refusals by the contract. A refusal is
+`VrfError::Contract { code, name, message }`: the number of
+`Error(Contract, #code)`, the error's name in the VRF contract and an explanation.
+The full table is `CONTRACT_ERRORS`.
+
+```rust,ignore
+match client.get_beta(request_id).await {
+    Err(VrfError::Contract { name: Some("AlreadyRefunded"), .. }) => { /* no result: cancel the draw */ }
+    Err(VrfError::Contract { name: Some("NotFulfilled"), .. }) => { /* not yet */ }
+    other => { /* ... */ }
+}
+```
 
 ## How it works
 
@@ -133,22 +148,27 @@ Your dApp ──request()──▶ VRF Contract ◀──fulfill()── Oracle
                    ✓ random output recorded on-chain
 ```
 
-1. Call `request()` with arbitrary context bytes.
-2. The oracle waits for a **future** drand round and builds a BLS12-381 VRF proof.
-3. The contract verifies `e(gamma, G2) == e(H(alpha), PK)` on-chain and stores it.
+1. Call `request()` with arbitrary context bytes. The request is bound to the oracle's
+   current key (its *epoch*) and to a **future** drand round.
+2. The oracle waits for that round and builds a BLS12-381 VRF proof.
+3. The contract verifies `e(gamma, G2) == e(H(alpha), PK_epoch)` on-chain and stores
+   it. This must happen within 5 minutes; after that the request can only be refunded.
 4. Read the result, or derive a number in any range.
+
+Request ids are 64-bit numbers derived from the requester and its own counter; they
+are not sequential.
 
 ## Independently verifying a result
 
-You do not have to trust the oracle to have *computed* the result correctly (you do still
-trust the oracle account not to rotate keys to bias outputs; see the trust assumption at the
-top). The proof is stored in contract storage after
-fulfillment (until it is removed via `cleanup_proof()` or archived by storage TTL)
-and is always recoverable from the `fulfill` transaction itself:
+The contract checked the proof on-chain, and you can re-check it. The proof is stored
+in contract storage after fulfillment (until it is removed via `cleanup_proof()` or
+archived by storage TTL) and is always recoverable from the `fulfill` transaction
+itself:
 
 ```text
-alpha = sha256(request_id ‖ context ‖ drand_round ‖ sha256(drand_signature))
-beta  = sha256(BETA_DOMAIN ‖ gamma)
+alpha = sha256("STELLAR_VRF_ALPHA_V2" ‖ contract ‖ request_id ‖ context ‖
+               drand_round ‖ sha256(drand_signature) ‖ epoch_id)
+beta  = sha256("VREP_BETA_V1" ‖ gamma)
 ```
 
 Cross-check the beacon against the public drand API:
@@ -161,13 +181,15 @@ https://api.drand.sh/52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c8
 
 - This client never signs anything. `secret_key` is not used or transmitted,
   so don't give it a real key.
-- Binding to a future drand round (published 3–6 s after the request ledger under
-  normal ledger-clock alignment) prevents the oracle from choosing a favourable
-  output while the registered keys are unchanged.
+- A request is bound to a future drand round (published 9–12 s after the request
+  ledger) and to a fixed oracle key, so there is exactly one valid output and nobody
+  can pick another.
 - Fulfillment is idempotent: a request can only be fulfilled once.
-- If the oracle never answers, the requester can call `timeout_refund()` after the
-  timeout window (currently 20 drand rounds).
-- Full [threat model](https://github.com/NibrasD/Stellar-VRF/blob/main/docs/THREAT_MODEL.md).
+- If the oracle does not answer within 5 minutes (100 drand rounds), the request can
+  only be refunded (`timeout_refund()`). Never request again for the same event after
+  a refund: whoever withheld the first result would get a second roll.
+- [Security model](https://github.com/NibrasD/Stellar-VRF/blob/main/docs/V2_SECURITY_MODEL.md) and the internal
+  [security review](https://github.com/NibrasD/Stellar-VRF/blob/main/docs/SECURITY_REVIEW_V2.md) (not an independent audit).
 
 ## Related
 

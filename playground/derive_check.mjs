@@ -71,11 +71,14 @@ if (process.env.LIVE) {
   assert.ok(SDK, "@stellar/stellar-sdk not found");
   const { Keypair, Account, TransactionBuilder, Operation, nativeToScVal, scValToNative, rpc } = SDK;
 
+  // LIVE=1 CONTRACT=C... [NETWORK=mainnet|testnet] REQUEST_ID=... node derive_check.mjs
   const NETS = {
-    mainnet: ["CAW6KECQMHRTX2GS3JVHWBMOB5JNNOHNOCE635RQS4SWJ72YF56EUPRX", "https://mainnet.sorobanrpc.com", "Public Global Stellar Network ; September 2015"],
-    testnet: ["CD5K4NNYNG3ZFCET24F3SL6MSYYRD5I2BSWW5K3LFQVIKYHRY2ICVIVX", "https://soroban-testnet.stellar.org", "Test SDF Network ; September 2015"],
+    mainnet: ["https://mainnet.sorobanrpc.com", "Public Global Stellar Network ; September 2015"],
+    testnet: ["https://soroban-testnet.stellar.org", "Test SDF Network ; September 2015"],
   };
-  const [contract, url, passphrase] = NETS[process.env.NETWORK || "mainnet"];
+  const contract = process.env.CONTRACT;
+  assert.ok(contract, "set CONTRACT to the VRF contract id");
+  const [url, passphrase] = NETS[process.env.NETWORK || "mainnet"];
   const server = new rpc.Server(url, { allowHttp: false });
   const source = Keypair.random().publicKey(); // never funded
 

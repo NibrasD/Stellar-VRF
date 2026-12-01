@@ -74,12 +74,22 @@ jobs:
             test_new_key_cannot_fulfill_old_epoch_request \
             test_many_rotations_with_abandoned_requests \
             test_failing_callback_cannot_undo_result_and_stays_retryable \
-            test_epoch_ttl_is_extended_by_requests; do
+            test_epoch_ttl_is_extended_by_requests \
+            test_error_codes_are_stable \
+            test_callers_get_the_precise_reason \
+            test_fee_change_applies_only_to_later_requests \
+            test_fee_change_rules; do
             out=$(cargo test --lib "test::$t" -- --exact --nocapture 2>&1) || { echo "$out"; exit 1; }
             echo "$out"
             echo "$out" | grep -q "test result: ok. 1 passed" \
               || { echo "::error::evidence test $t did not run exactly once"; exit 1; }
           done
+
+      - name: Consumer example (test + clippy)
+        working-directory: consumer-example
+        run: |
+          cargo test
+          cargo clippy --all-targets -- -D warnings
 
       - name: cargo fmt --check (contract, fuzz targets, consumer example)
         run: |
@@ -202,7 +212,7 @@ jobs:
         run: node file_mutex_drill.mjs
 
   js-sdk:
-    name: JS SDK (build)
+    name: JS SDK (build + test)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -215,6 +225,11 @@ jobs:
       - name: Build (tsc)
         working-directory: sdk/js
         run: npm run build
+      # Derivation vectors shared with the contract, and the error table
+      # compared with the contract's Error enum.
+      - name: Test
+        working-directory: sdk/js
+        run: npm test
       - name: Verify package is publishable (public access, correct contents)
         working-directory: sdk/js
         run: npm publish --dry-run
