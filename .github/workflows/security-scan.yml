@@ -1,0 +1,83 @@
+name: Security scan
+
+# Independent tools run against the contracts, on a clean runner:
+#   - Scout (CoinFabrik): static analysis with detectors written for Soroban.
+#   - cargo-audit (RustSec): known vulnerabilities in the Rust dependencies.
+# The reports are shown in the run summary and uploaded as an artifact.
+# Scout findings do not fail the run: each one is triaged in
+# docs/SECURITY_REVIEW_V2.md ("Automated tools"). cargo-audit does fail it.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "soroban-contract/**"
+      - "consumer-example/**"
+      - ".github/workflows/security-scan.yml"
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scout:
+    name: Scout static analysis (Soroban detectors)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Scout
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable install --locked cargo-scout-audit
+      - name: Run Scout on the VRF contract
+        working-directory: soroban-contract
+        run: |
+          set +e
+          cargo +stable scout-audit --output-format md --output-path "$RUNNER_TEMP/scout-vrf-contract.md" 2>&1 | tee "$RUNNER_TEMP/scout-vrf-contract.log"
+          echo "scout exit code: ${PIPESTATUS[0]}"
+          test -s "$RUNNER_TEMP/scout-vrf-contract.md" || { echo "::error::Scout produced no report for the VRF contract"; exit 1; }
+      - name: Run Scout on the consumer example
+        working-directory: consumer-example
+        run: |
+          set +e
+          cargo +stable scout-audit --output-format md --output-path "$RUNNER_TEMP/scout-consumer-example.md" 2>&1 | tee "$RUNNER_TEMP/scout-consumer-example.log"
+          echo "scout exit code: ${PIPESTATUS[0]}"
+          test -s "$RUNNER_TEMP/scout-consumer-example.md" || { echo "::error::Scout produced no report for the consumer example"; exit 1; }
+      - name: Reports
+        if: always()
+        run: |
+          for f in "$RUNNER_TEMP"/scout-*.md; do
+            [ -f "$f" ] || continue
+            echo "===== $(basename "$f") ====="
+            cat "$f"
+            { echo "## $(basename "$f")"; cat "$f"; echo; } >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: scout-reports
+          path: ${{ runner.temp }}/scout-*
+          if-no-files-found: warn
+
+  cargo-audit:
+    name: cargo-audit (RustSec advisories)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install cargo-audit
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable install --locked cargo-audit
+      - name: Audit every Rust lockfile
+        run: |
+          fail=0
+          for d in soroban-contract consumer-example sdk/rust; do
+            echo "===== $d ====="
+            (cd "$d" && cargo +stable audit) || fail=1
+          done
+          exit $fail
