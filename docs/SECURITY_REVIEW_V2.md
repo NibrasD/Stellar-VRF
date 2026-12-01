@@ -489,8 +489,18 @@ Build with the second-pass fixes (R-1 … R-7), same 2-of-3 multisig admin
 | Fee change proposed (two signers) | `0249f1c3d445b4b7e218be5da6b04ab75714e5700f509927a6f518d48f72eee7`; execute before the timelock refused (#1072) |
 | Monitor | alerts for the pending rotation and the pending fee change; channel balances read |
 
-Executing the rotation (4 h timelock) and the fee change (12 h) on this
-deployment is scheduled; the results are appended below when they are in.
+Key rotation executed on this deployment after its 4 h timelock (2026-12-01):
+
+| Check | Result |
+|---|---|
+| Request made before the rotation (worker stopped) | `3260365770147254588`, bound to epoch 1 |
+| Execute rotation with one signer | rejected (`tx_bad_auth`) |
+| Execute rotation with two signers | `0882133f5d3cba1fddfef4168574ce0a5ca1f31755eacc7bc57d80d3a877c215`; epoch 2 active |
+| Worker restarted with the new keys as current, the old as previous, 4 channel accounts | found the epoch-1 request and fulfilled it with the **previous** keys: `2b1c683821ba2373d6854b78afc7ad686d6c18888968e24b50163eed22ec969e` |
+| New request | `9475490499846462177`, bound to epoch 2, fulfilled with the **current** keys after 19.4 s: `f08c94e457c4a9744a62a4e1d3962876b07b9c813da8b6ed09dddbae8ccfa36e` |
+
+Executing the fee change (12 h timelock) on this deployment is scheduled; the
+result is appended below when it is in.
 
 ## What would still be worth an outside look
 
