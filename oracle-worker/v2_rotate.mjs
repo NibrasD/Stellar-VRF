@@ -66,7 +66,6 @@ async function adminCall(fn, args, authKeys = new Map()) {
 }
 
 const [cmd, arg] = process.argv.slice(2);
-const admin = new Address(ADMIN).toScVal();
 
 if (cmd === "status") {
   const inst = await instance();
@@ -95,28 +94,28 @@ if (cmd === "status") {
   console.log(`Proposing epoch ${newEpochId}: operator ${op.publicKey()}, BLS pk ${pk.toString("hex").slice(0, 32)}…`);
   await adminCall(
     "propose_key_rotation",
-    [admin, nativeToScVal(pk, { type: "bytes" }), new Address(op.publicKey()).toScVal(), nativeToScVal(pop, { type: "bytes" })],
+    [nativeToScVal(pk, { type: "bytes" }), new Address(op.publicKey()).toScVal(), nativeToScVal(pop, { type: "bytes" })],
     new Map([[op.publicKey(), op]])
   );
 } else if (cmd === "execute") {
-  await adminCall("execute_key_rotation", [admin]);
+  await adminCall("execute_key_rotation", []);
 } else if (cmd === "cancel") {
-  await adminCall("cancel_key_rotation", [admin]);
+  await adminCall("cancel_key_rotation", []);
 } else if (cmd === "revoke") {
   if (!arg) throw new Error("usage: revoke <epoch_id>");
-  await adminCall("revoke_epoch", [admin, nativeToScVal(Number(arg), { type: "u32" })]);
+  await adminCall("revoke_epoch", [nativeToScVal(Number(arg), { type: "u32" })]);
 } else if (cmd === "propose-fee") {
   // Takes effect only after `execute-fee`, once the admin timelock has passed,
   // and only for requests made after that. Never above the contract's maximum.
   if (!/^[0-9]+$/.test(arg ?? "")) throw new Error("usage: propose-fee <fee in stroops>");
-  await adminCall("propose_fee_change", [admin, nativeToScVal(BigInt(arg), { type: "i128" })]);
+  await adminCall("propose_fee_change", [nativeToScVal(BigInt(arg), { type: "i128" })]);
 } else if (cmd === "execute-fee") {
-  await adminCall("execute_fee_change", [admin]);
+  await adminCall("execute_fee_change", []);
 } else if (cmd === "cancel-fee") {
-  await adminCall("cancel_fee_change", [admin]);
+  await adminCall("cancel_fee_change", []);
 } else if (cmd === "cancel-admin-transfer") {
   // Incident response: stop a pending admin transfer.
-  await adminCall("cancel_admin_transfer", [admin]);
+  await adminCall("cancel_admin_transfer", []);
 } else {
   console.log("usage: node v2_rotate.mjs status|propose|execute|cancel|revoke <epoch_id>|cancel-admin-transfer|propose-fee <stroops>|execute-fee|cancel-fee");
   process.exit(1);

@@ -138,9 +138,6 @@
               "function_name": "propose_key_rotation",
               "args": [
                 {
-                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
-                },
-                {
                   "bytes": "1784e8d759343475392ed4a9a22f3068abb6d44a1c8391615cd1ec9136f7a5d26bb5aa2eb6bc61f94726f287c9ae87b5088383265e937be2160acd917814cf3a6ba603b09bd98d57717954266e563b762f731db51cffa265fe376c045c1f9bd80b775ac56e90aac380c924602c8b2d98c38e47a68e9af3c8d10ffc162262cda7d6e073e27c1c75827f46b51402ccba630a5e62f2c48da0f6e9abc04e232116522bb28e0bcb6e0d90f7758b46fb0703335b5bda4191401a3d24716cb39b40defa"
                 },
                 {
@@ -163,9 +160,6 @@
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM",
               "function_name": "propose_key_rotation",
               "args": [
-                {
-                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
-                },
                 {
                   "bytes": "1784e8d759343475392ed4a9a22f3068abb6d44a1c8391615cd1ec9136f7a5d26bb5aa2eb6bc61f94726f287c9ae87b5088383265e937be2160acd917814cf3a6ba603b09bd98d57717954266e563b762f731db51cffa265fe376c045c1f9bd80b775ac56e90aac380c924602c8b2d98c38e47a68e9af3c8d10ffc162262cda7d6e073e27c1c75827f46b51402ccba630a5e62f2c48da0f6e9abc04e232116522bb28e0bcb6e0d90f7758b46fb0703335b5bda4191401a3d24716cb39b40defa"
                 },
@@ -192,9 +186,6 @@
               "function_name": "revoke_epoch",
               "args": [
                 {
-                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
-                },
-                {
                   "u32": 1
                 }
               ]
@@ -216,11 +207,7 @@
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM",
               "function_name": "execute_key_rotation",
-              "args": [
-                {
-                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
-                }
-              ]
+              "args": []
             }
           },
           "sub_invocations": []
