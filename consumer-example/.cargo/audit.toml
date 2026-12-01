@@ -1,0 +1,13 @@
+# cargo-audit configuration.
+#
+# The two advisories below are in crates that come in only through
+# soroban-env-host, the Soroban host that the test suite runs the contract in.
+# They are NOT compiled into the contract's WASM (the "Security scan" workflow
+# checks that with `cargo tree --target wasm32v1-none -e normal` on every run),
+# and they have no fix within the versions soroban-env-host 26 accepts.
+# Remove an entry as soon as a soroban-sdk release picks up a patched version.
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0387", # crypto-bigint 0.5: timing variability (host/test only)
+    "RUSTSEC-2026-0620", # curve25519-dalek 4: AVX-512 backend bug (host/test only)
+]

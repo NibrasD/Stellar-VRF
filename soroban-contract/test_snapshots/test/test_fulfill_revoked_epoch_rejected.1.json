@@ -159,9 +159,6 @@
               "function_name": "revoke_epoch",
               "args": [
                 {
-                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
-                },
-                {
                   "u32": 1
                 }
               ]

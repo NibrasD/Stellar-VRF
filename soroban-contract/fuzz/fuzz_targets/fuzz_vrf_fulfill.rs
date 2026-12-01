@@ -1,7 +1,10 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use soroban_sdk::{testutils::Address as _, Address, Bytes, BytesN, Env};
+use soroban_sdk::{
+    testutils::{Address as _, Ledger as _},
+    Address, Bytes, BytesN, Env,
+};
 use soroban_vrf_oracle::testkeys::{TEST_G2_TIMES_2, TEST_G2_TIMES_3};
 use soroban_vrf_oracle::{BlsVrfProof, DataKey, VRFOracleContract, VRFOracleContractClient};
 
@@ -13,6 +16,8 @@ fuzz_target!(|data: &[u8]| {
     }
 
     let env = Env::default();
+    // After the drand genesis: the constructor refuses a genesis in the future.
+    env.ledger().set_timestamp(1_800_000_000);
     env.mock_all_auths();
 
     let oracle_addr = Address::generate(&env);

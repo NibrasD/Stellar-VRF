@@ -6,10 +6,12 @@
  */
 
 import {
+  Account,
   TransactionBuilder,
   Operation,
   Address,
   Keypair,
+  authorizeEntry,
   nativeToScVal,
   xdr,
   rpc,
@@ -36,6 +38,69 @@ import {
   isPreInclusionRejection,
 } from "./fulfillErrors.js";
 import type { SendOutcome } from "./feeGuard.js";
+
+/**
+ * How long an operator authorization signed for a channel-sourced fulfill()
+ * stays valid, in ledgers (~2 min). The transaction is sent right away; this
+ * only bounds how long a signed entry could be replayed by whoever saw it, and
+ * a replay could do nothing but fulfill that same request with that same proof.
+ */
+const AUTH_VALID_LEDGERS = 24;
+
+/** The one invocation the operator ever authorizes for a channel: this exact fulfill() call, nothing nested. */
+export function expectedFulfillInvocation(requestId: bigint, proofScVal: xdr.ScVal): xdr.SorobanAuthorizedInvocation {
+  return new xdr.SorobanAuthorizedInvocation({
+    function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+      new xdr.InvokeContractArgs({
+        contractAddress: new Address(CONTRACT_ADDRESS).toScAddress(),
+        functionName: "fulfill",
+        args: [nativeToScVal(requestId, { type: "u64" }), proofScVal],
+      })
+    ),
+    subInvocations: [],
+  });
+}
+
+/**
+ * Sign the operator's authorization for a fulfill() sent by a channel account.
+ *
+ * The entries come from an RPC simulation, and the operator's signature is
+ * what the contract trusts, so nothing from the RPC is signed on faith: there
+ * must be exactly one entry, it must be for the operator's own address, and
+ * its invocation must be byte-for-byte the fulfill() call this worker built
+ * (same contract, same request id, same proof, no sub-invocations). Anything
+ * else (for example an entry that would authorize a token transfer) is
+ * refused. Exported for tests.
+ */
+export async function signOperatorAuth(
+  entries: readonly xdr.SorobanAuthorizationEntry[],
+  operator: Keypair,
+  validUntilLedger: number,
+  requestId: bigint,
+  proofScVal: xdr.ScVal,
+  networkPassphrase: string = NETWORK_PASSPHRASE
+): Promise<xdr.SorobanAuthorizationEntry[]> {
+  const refuse = (why: string) =>
+    new FulfillTerminalError(`refusing to sign the operator authorization for fulfill(${requestId}): ${why}`, "unexpected_auth_entry", false);
+  if (entries.length !== 1) throw refuse(`expected exactly 1 auth entry, the simulation returned ${entries.length}`);
+  const entry = entries[0];
+  // stellar-sdk v17 XDR objects are plain data.
+  const creds = entry.credentials as unknown as {
+    type: string;
+    address?: { address: xdr.ScAddress };
+    addressV2?: { address: xdr.ScAddress };
+  };
+  const addr =
+    creds.type === "sorobanCredentialsAddress" ? creds.address : creds.type === "sorobanCredentialsAddressV2" ? creds.addressV2 : undefined;
+  if (!addr) throw refuse(`unsupported credential type ${creds.type}`);
+  const who = Address.fromScAddress(addr.address).toString();
+  if (who !== operator.publicKey()) throw refuse(`the entry is for ${who}, not for the operator`);
+  const expected = Buffer.from(expectedFulfillInvocation(requestId, proofScVal).toXDR());
+  if (!expected.equals(Buffer.from(entry.rootInvocation.toXDR()))) {
+    throw refuse("the entry does not authorize exactly this fulfill() call");
+  }
+  return [await authorizeEntry(entry, operator, validUntilLedger, networkPassphrase)];
+}
 
 /** Identifies one send, so its fee reservation can be settled by outcome. */
 export interface SentTx {
@@ -86,6 +151,11 @@ export class FulfillAbortedError extends Error {
  *                    `not_included` (sendTransaction ERROR / TRY_AGAIN_LATER:
  *                    never entered a ledger, no fee), `success`, `failed`
  *                    (applied, fee charged) or `unknown` (no answer).
+ * @param source    - Transaction source and fee payer. Defaults to `signer`.
+ *                    When it is a different account (a channel, see
+ *                    channels.ts), the operator's authorization travels as a
+ *                    signed Soroban auth entry instead of the envelope
+ *                    signature, so several fulfillments can share a ledger.
  * @returns The transaction hash on success
  */
 export async function submitFulfillment(
@@ -94,8 +164,10 @@ export async function submitFulfillment(
   proof: VrfProofData,
   signer: Keypair,
   canSubmit: () => boolean = () => true,
-  beforeSend: (maxFeeStroops: bigint, sendId: string) => Promise<SendGate> = async () => ({ ok: true })
+  beforeSend: (maxFeeStroops: bigint, sendId: string) => Promise<SendGate> = async () => ({ ok: true }),
+  source: Keypair = signer
 ): Promise<string> {
+  const viaChannel = source.publicKey() !== signer.publicKey();
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     if (!canSubmit()) {
       throw new FulfillAbortedError(
@@ -110,30 +182,44 @@ export async function submitFulfillment(
       // 1. Build the proof struct as ScVal
       const proofScVal = buildProofScVal(proof);
 
-      // 2. Build the transaction
-      const account = await server.getAccount(signer.publicKey());
-
-      const tx = new TransactionBuilder(account, {
-        fee: TX_FEE,
-        networkPassphrase: NETWORK_PASSPHRASE,
-      })
-        .addOperation(
-          Operation.invokeContractFunction({
-            contract: CONTRACT_ADDRESS,
-            function: "fulfill",
-            args: [
-              // request_id: u64
-              nativeToScVal(requestId, { type: "u64" }),
-              // proof: BlsVrfProof struct
-              proofScVal,
-            ],
-          })
-        )
-        .setTimeout(120)
-        .build();
+      // 2. Build the transaction. Every build starts from the same sequence
+      // number (build() increments the Account it is given).
+      const account = await server.getAccount(source.publicKey());
+      const sequence = account.sequenceNumber();
+      const build = (auth?: xdr.SorobanAuthorizationEntry[]) =>
+        new TransactionBuilder(new Account(source.publicKey(), sequence), {
+          fee: TX_FEE,
+          networkPassphrase: NETWORK_PASSPHRASE,
+        })
+          .addOperation(
+            Operation.invokeContractFunction({
+              contract: CONTRACT_ADDRESS,
+              function: "fulfill",
+              args: [
+                // request_id: u64
+                nativeToScVal(requestId, { type: "u64" }),
+                // proof: BlsVrfProof struct
+                proofScVal,
+              ],
+              ...(auth ? { auth } : {}),
+            })
+          )
+          .setTimeout(120)
+          .build();
 
       // 3. Simulate
-      const simulated = await server.simulateTransaction(tx);
+      let tx = build();
+      let simulated = await server.simulateTransaction(tx);
+      if (viaChannel && rpc.Api.isSimulationSuccess(simulated)) {
+        // The operator is not the transaction source, so its authorization is
+        // an address-credential entry that it must sign. Sign exactly the
+        // entries the simulation recorded for the operator, then simulate
+        // again with them: that run verifies the signature and prices it.
+        const validUntil = (await server.getLatestLedger()).sequence + AUTH_VALID_LEDGERS;
+        const signed = await signOperatorAuth(simulated.result?.auth ?? [], signer, validUntil, requestId, proofScVal);
+        tx = build(signed);
+        simulated = await server.simulateTransaction(tx);
+      }
       if (rpc.Api.isSimulationError(simulated)) {
         // Contract panics (already fulfilled, bad proof, …) are terminal.
         throw failureError("Simulation error", simulated.error);
@@ -189,7 +275,7 @@ export async function submitFulfillment(
         );
       }
 
-      prepared.sign(signer);
+      prepared.sign(source);
 
       let sent: Awaited<ReturnType<rpc.Server["sendTransaction"]>>;
       try {

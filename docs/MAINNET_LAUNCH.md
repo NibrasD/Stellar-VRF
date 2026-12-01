@@ -24,6 +24,7 @@ Throughout: `cd oracle-worker`, Node ≥ 22.12, and `export NETWORK=mainnet`.
 | 3 admin signer keys | 3 separate devices, hardware wallets if possible, held by people who can be reached | governance (2 of 3) |
 | Operator account + BLS key | the worker hosts' secret store | `fulfill()` only |
 | Keeper account | the cron host | TTL extension only |
+| Channel accounts (optional) | the worker hosts' secret store | pay network fees for `fulfill()`; cannot fulfill on their own |
 
 - [ ] Generate the operator's Stellar key (any Stellar wallet or
       `stellar keys generate`) and its BLS key (`npm run keygen`) on the
@@ -83,6 +84,24 @@ cannot be changed later.
 - [ ] Make one real request with the JS SDK and wait for the fulfillment.
       Verify `derive_random_in_range` on-chain equals the SDK's offline value.
 
+### Throughput: channel accounts
+
+One Stellar account gets one transaction per ledger (~5 s), so with the
+operator account alone the worker fulfills about one request per ledger, and a
+burst of more than ~60 requests cannot all be served inside the 5-minute
+window (the rest are refunded). To serve more, create a few extra accounts,
+fund each with some XLM, and list their secrets in `CHANNEL_SECRETS`: N
+channels + the operator = N + 1 fulfillments per ledger (15 simultaneous
+requests were all fulfilled in 20–32 s on Testnet with 4 channels). A channel
+only pays the network fee; each call still needs the operator's signed
+authorization, so a stolen channel key can spend that channel's XLM and
+nothing else. Request fees are paid to the operator account: top the channels
+up from it. This is a worker setting; it can be added or changed at any time
+without touching the contract.
+
+- [ ] If you use channels: `CHANNEL_SECRETS` set on every worker host, and
+      `MONITOR_CHANNELS=G…,G…` (public keys) set for the monitor.
+
 ## 5. Monitoring and upkeep (required, not optional)
 
 The timelocks protect users only if someone notices a proposal.
@@ -91,7 +110,7 @@ The timelocks protect users only if someone notices a proposal.
       `NETWORK=mainnet CONTRACT_ADDRESS=C… node v2_monitor.mjs`
       and alert on a non-zero exit. It reports pending rotations, fee
       changes and admin transfers, a revoked active epoch, an admin account that is not a
-      multisig, a low operator balance and entries close to expiry.
+      multisig, a low operator or channel balance and entries close to expiry.
 - [ ] Cron, weekly, with the keeper key only: `node ttl_extend.mjs --mainnet`.
       A contract with no traffic expires otherwise.
 - [ ] Alert on the worker's `/health` endpoint and on its process being down.
@@ -123,7 +142,7 @@ reported as information instead of an alert (`fee` for a fee change).
 
 | Situation | Action |
 |---|---|
-| Operator key suspected stolen | `v2_rotate.mjs revoke <active epoch>` (2 signers, immediate). Pending requests become refundable at once; new requests stop until a rotation executes (~4 h). Then `propose` with new keys. A stolen operator key cannot choose outputs, only withhold. |
+| Operator key suspected stolen | `v2_rotate.mjs revoke <active epoch>` (2 signers, immediate). Pending requests become refundable at once; new requests stop until a rotation executes (~4 h). Then `propose` with new keys. A rotation that was already pending stays pending and can be executed when its own timelock ends; cancel it first if its keys are suspect too. A stolen operator key cannot choose outputs, only withhold. |
 | Unexpected `pending KEY ROTATION / FEE CHANGE / ADMIN TRANSFER` alert | Two admin signer keys were used without your knowledge. If you still control two signers, cancel it (`v2_rotate.mjs cancel`, `cancel-fee` or `cancel-admin-transfer`) and replace the signers. If you do not, you cannot stop it: tell users immediately; the timelock (~4 h for a rotation, ~12 h for an admin transfer) is their time to stop using the contract. Neither can change a result or the code. |
 | Worker down | Requests expire after 5 minutes and are refundable. Restart; it recovers open requests from recent events. |
 | Planned key rotation | Runbook in `V2_SECURITY_MODEL.md`. |
