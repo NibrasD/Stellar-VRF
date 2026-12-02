@@ -499,8 +499,16 @@ Key rotation executed on this deployment after its 4 h timelock (2026-12-01):
 | Worker restarted with the new keys as current, the old as previous, 4 channel accounts | found the epoch-1 request and fulfilled it with the **previous** keys: `2b1c683821ba2373d6854b78afc7ad686d6c18888968e24b50163eed22ec969e` |
 | New request | `9475490499846462177`, bound to epoch 2, fulfilled with the **current** keys after 19.4 s: `f08c94e457c4a9744a62a4e1d3962876b07b9c813da8b6ed09dddbae8ccfa36e` |
 
-Executing the fee change (12 h timelock) on this deployment is scheduled; the
-result is appended below when it is in.
+Fee change executed on this deployment after its 12 h timelock (2026-12-02):
+
+| Check | Result |
+|---|---|
+| Request made before the change (worker stopped) | `4694301129102900216`; `request_fee` = 2 000 000 |
+| Execute the fee change with one signer | rejected (`tx_bad_auth`) |
+| Execute with two signers | `d34760b40e1cb953c4ca429b14fe3a4ff870546db39ce22ed373b2ac91aae823`; `fee()` = 3 000 000 |
+| Request made after the change | `6430599622408020553`; `request_fee` = 3 000 000, while the earlier request still shows 2 000 000 |
+| Worker started; both fulfilled | `01a4f4e3128274ec8bd141eb470948bccdf3e69ec477ad0451dd1287ebfac5db` (old fee) and `b55f5f0e21081418b38d7bcad418709fc8e7a638ad7497753360dd735c85a577` (new fee) |
+| Operator balance | rose by exactly 0.5 XLM (0.2 + 0.3; the network fees were paid by channel accounts); `request_fee` of both is cleared |
 
 ## What would still be worth an outside look
 
