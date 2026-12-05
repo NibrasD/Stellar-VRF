@@ -494,7 +494,7 @@
         const [, amount] = await simulate("fee", []);
         const pending = await simulate("pending_fee_change", []);
         const xlm = (n) => (Number(n) / 1e7).toString() + " XLM";
-        if (el()) el().textContent = xlm(amount) + (pending ? ` (changing to ${xlm(pending.new_fee_amount)} after ledger ${pending.execute_after_ledger})` : "");
+        if (el()) el().textContent = xlm(amount) + (pending ? ` (changing to ${xlm(pending.new_fee_amount)} at ${new Date(Number(pending.execute_after) * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC)` : "");
       } catch (e) { if (el()) el().textContent = "unavailable"; }
     }
 

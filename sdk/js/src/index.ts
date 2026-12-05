@@ -198,12 +198,12 @@ export class VrfClient {
   }
 
   /** A fee change that was proposed and not yet executed, if any. */
-  async pendingFeeChange(): Promise<{ newFeeAmount: bigint; executeAfterLedger: number } | null> {
+  async pendingFeeChange(): Promise<{ newFeeAmount: bigint; executeAfter: Date } | null> {
     const r = (await this.simulate("pending_fee_change", [])) as
-      | { new_fee_amount: bigint | number | string; execute_after_ledger: number }
+      | { new_fee_amount: bigint | number | string; execute_after: bigint | number | string }
       | null
       | undefined;
-    return r ? { newFeeAmount: BigInt(r.new_fee_amount), executeAfterLedger: Number(r.execute_after_ledger) } : null;
+    return r ? { newFeeAmount: BigInt(r.new_fee_amount), executeAfter: new Date(Number(r.execute_after) * 1000) } : null;
   }
 
   /** Key epoch the request is bound to (V2). */
