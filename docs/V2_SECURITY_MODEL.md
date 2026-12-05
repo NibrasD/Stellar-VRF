@@ -85,6 +85,14 @@ operators).
    anyone once the request's epoch is revoked. The fee always goes back to the
    requester.
 
+## Timelocks
+
+Key rotation waits at least 4 hours, fee changes and admin transfer at least
+12 hours. They are measured in seconds of ledger close time, not in ledgers,
+so they keep their length if the network closes ledgers faster. `pending_*`
+getters return `execute_after`, the Unix time from which a proposal can be
+executed.
+
 ## Fee
 
 A request escrows the current fee in the fee token (native XLM). `fulfill()`
@@ -173,7 +181,7 @@ Findings, fixes and verified properties: [`SECURITY_REVIEW_V2.md`](SECURITY_REVI
 
 ## Evidence
 
-- `soroban-contract/src/test.rs`: 87 tests. Every success path uses a real
+- `soroban-contract/src/test.rs`: 88 tests. Every success path uses a real
   drand quicknet beacon (round 32 427 720) and proofs generated with
   `@noble/curves`, recomputed on the Soroban host
   (`test_noble_vector_matches_host_computation`). Rotation keeps old requests

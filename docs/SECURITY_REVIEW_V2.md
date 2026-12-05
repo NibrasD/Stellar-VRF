@@ -26,7 +26,7 @@ operational key management, and formal verification.
 | L-6 | Low | Known vulnerabilities in npm dependencies | **Fixed** |
 | L-7 | Low | No operator tooling for cancellations, multisig or monitoring | **Fixed** |
 | D-1 | Design | The admin could replace the code (upgrade), so "nobody can bias" depended on the admin | **Removed**: contract is immutable |
-| L-4 | Low | Timelocks are counted in ledgers | Accepted, documented |
+| L-4 | Low | Timelocks were counted in ledgers | **Fixed**: counted in seconds |
 | L-5 | Low | Pending proposals never expire | Accepted, documented |
 | I-1 | Info → fixed | Failures were untyped: every refusal looked the same on-chain | **Fixed**: numbered errors |
 | D-2 | Design | The fee was fixed for the life of an immutable contract | **Changed**: admin-adjustable, capped, timelocked |
@@ -173,12 +173,31 @@ It is now a cap on the resource fee (`DELIVER_MAX_RESOURCE_FEE_STROOPS`,
 default 0.03 XLM); a more expensive callback is left for the consumer to
 deliver. Set `AUTO_DELIVER=false` to never pay for callbacks.
 
-### L-4 — Timelocks in ledgers (accepted)
+### L-4 — Timelocks in ledgers (fixed, 2026-12-05)
 
-The rotation and admin-transfer timelocks are ledger counts (2 880 ≈ 4 h and
-8 640 ≈ 12 h at ~5 s per ledger). If the network's ledger time drops, the same
-counts mean less wall-clock time. They are constructor parameters with
-compile-time floors: choose them with margin at deployment.
+The rotation and admin timelocks were ledger counts (2 880 ≈ 4 h and
+8 640 ≈ 12 h at ~5 s per ledger). If the network closes ledgers faster, the
+same counts mean less wall-clock time, and the contract cannot be changed
+after deployment. This stopped being hypothetical with Protocol 30 ("Bell"):
+CAP-88 records close times in milliseconds and states that consecutive
+ledgers may share the same whole-second timestamp, which is the groundwork
+for faster ledgers.
+
+Fix: timelocks are measured in seconds of ledger close time
+(`MIN_ROTATION_TIMELOCK_SECS` = 14 400, `MIN_ADMIN_TIMELOCK_SECS` = 43 200,
+`MAX_TIMELOCK_SECS` = 2 592 000). A proposal stores the time from which it is
+executable (`execute_after`), and execution compares it with the ledger
+timestamp, like the fulfillment and refund windows already did (drand rounds).
+`test_timelocks_count_time_not_ledgers` closes a million ledgers in one hour
+(nothing is executable) and then lets the time pass within one ledger
+(everything is).
+
+Protocol 30's other changes were checked and do not affect the contract:
+CAP-84 (muxed contract addresses) adds an address variant that is not accepted
+where an `Address` is expected and cannot be a storage key; CAP-87 adds
+ML-DSA verification and leaves the BLS12-381 functions and account
+authorization unchanged. `ledger_timestamp` still returns whole seconds.
+Every Testnet run in this document was on a protocol-30 network.
 
 ### L-5 — Proposals do not expire (accepted)
 
@@ -214,8 +233,8 @@ coordinator in place but deploys a new one per version and has consumers move
 to it (see `V2_SECURITY_MODEL.md`).
 
 The upgrade functions, the pending-upgrade state and the request pause are
-removed. The constructor's last parameter is now `admin_timelock_ledgers` (the
-admin-transfer timelock, same 8 640-ledger floor). Soroban can change a
+removed. The constructor keeps an admin timelock parameter for admin transfers
+(and, later, fee changes). Soroban can change a
 contract's code only if the contract itself calls the host function
 `update_current_contract_wasm`; `scripts/check_immutable_wasm.py` reads the
 WASM import section and CI fails if that import (or an export named
@@ -246,7 +265,7 @@ them:
 | ID | Finding | Fix |
 |---|---|---|
 | R-1 | `round_offset` had no upper bound. A request can be neither fulfilled nor refunded before its bound round, so a mistyped offset would have locked every requester's fee for that long. | `MAX_ROUND_OFFSET` = 200 rounds (10 min); `RoundOffsetAboveMaximum` |
-| R-2 | The timelocks had no upper bound. A huge value (seconds passed as ledgers, or one that overflows `ledger + timelock`) would have made key rotation, fee changes and admin transfer impossible for good. | `MAX_TIMELOCK_LEDGERS` = 518 400 (~30 days); `TimelockAboveMaximum` |
+| R-2 | The timelocks had no upper bound. A huge value (a wrong unit, or one that overflows the addition) would have made key rotation, fee changes and admin transfer impossible for good. | a maximum of 30 days (now `MAX_TIMELOCK_SECS`); `TimelockAboveMaximum` |
 | R-3 | A drand genesis in the future made the current round 0, so every request would have been bound to a round published years ago: its output computable before the request existed. | The constructor refuses a genesis after the ledger time; `InvalidDrandGenesis` |
 | R-4 | Revoking the active epoch cancelled a pending rotation, forcing a full new timelock of downtime even when a rotation was minutes from executable. | The pending rotation is kept; the admin can still cancel it |
 | R-5 | A callback request from an account (not a contract) could never be delivered and blocked `cleanup_proof` forever. | `request_with_callback` refuses a non-contract requester; `CallbackNotContract`. The JS SDK no longer offers a callback option |
@@ -509,6 +528,26 @@ Fee change executed on this deployment after its 12 h timelock (2026-12-02):
 | Request made after the change | `6430599622408020553`; `request_fee` = 3 000 000, while the earlier request still shows 2 000 000 |
 | Worker started; both fulfilled | `01a4f4e3128274ec8bd141eb470948bccdf3e69ec477ad0451dd1287ebfac5db` (old fee) and `b55f5f0e21081418b38d7bcad418709fc8e7a638ad7497753360dd735c85a577` (new fee) |
 | Operator balance | rose by exactly 0.5 XLM (0.2 + 0.3; the network fees were paid by channel accounts); `request_fee` of both is cleared |
+
+Build with time-based timelocks (L-4), same 2-of-3 multisig admin
+(`CA47FNOSB545LEF4LCP43XCETHVNH5EZF47HLAYWXYI5JKWDJLKFHJVD`, WASM
+`e8078063…dc0a22`, 2026-12-05, protocol-30 Testnet). This is the build
+intended for Mainnet.
+
+| Check | Result |
+|---|---|
+| Deploy tool given the old `ROTATION_TIMELOCK_LEDGERS` | refused before any transaction |
+| Deploy with two signers (4 h / 12 h timelocks) | `0899565dc468109fe393aae9b8ba2b025cd6a5bb180343e49dc2801319518aa2` |
+| Plain request via the JS SDK | fulfilled after 17.6 s; on-chain derivation = SDK offline value |
+| 8 requests at once, worker with 4 channel accounts | all fulfilled within 25 s of the burst starting; no error in the worker log |
+| Consumer contract with callback | fulfilled, then delivered in a separate transaction `d36e01b44c99ea9a1567db89f5104ab0611402084245676df235a87e1875962a`; consumer stored its sample |
+| Governance call with one signer | rejected (`tx_bad_auth`) |
+| Key rotation proposed (two signers) | `caece61d680b7af858bdcbae6b537f6333af023cea26d8829a3e096e7ab3e7d2`; `execute_after` = proposal time + 14 400 s exactly; execute before it refused (`TimelockNotElapsed` #1072) |
+| Fee change proposed (two signers) | `4ac13d8f4c1e724a066d5393aee5cab3d53c94423723099e73ab0ed4b544ecd5`; `execute_after` = proposal time + 43 200 s exactly; execute before it refused (#1072) |
+| Monitor | reports both proposals with the time left and the UTC time they become executable |
+
+Executing the rotation and the fee change on this deployment is scheduled for
+when their timelocks end; the results are appended here.
 
 ## What would still be worth an outside look
 

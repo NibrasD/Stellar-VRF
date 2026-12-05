@@ -62,10 +62,11 @@ ADMIN_PUBLIC=G… ORACLE_STELLAR_SECRET=S… ORACLE_BLS_SECRET_KEY=… node v2_d
 
 Defaults: fee 0.2 XLM in native XLM, **maximum fee 2 XLM**
 (`MAX_FEE_STROOPS`; the admin can later change the fee but never above this,
-and the maximum itself can never be changed: choose it now), round offset 4, rotation timelock 2 880
-ledgers (~4 h), admin-transfer timelock 8 640 ledgers (~12 h). The timelocks
-are ledger counts: if you want more wall-clock margin, set
-`ROTATION_TIMELOCK_LEDGERS` / `ADMIN_TIMELOCK_LEDGERS` higher now. They
+and the maximum itself can never be changed: choose it now), round offset 4, rotation timelock 4 h
+(14 400 s), admin timelock 12 h (43 200 s; fee changes and admin transfer). The timelocks
+are measured in seconds of ledger close time, so they do not depend on how
+fast the network closes ledgers. To choose longer ones, set
+`ROTATION_TIMELOCK_SECS` / `ADMIN_TIMELOCK_SECS` (maximum 30 days). They
 cannot be changed later.
 
 - [ ] Verify on-chain (read-only): `CONTRACT_ADDRESS=C… node v2_monitor.mjs`
@@ -142,9 +143,9 @@ reported as information instead of an alert (`fee` for a fee change).
 
 | Situation | Action |
 |---|---|
-| Operator key suspected stolen | `v2_rotate.mjs revoke <active epoch>` (2 signers, immediate). Pending requests become refundable at once; new requests stop until a rotation executes (~4 h). Then `propose` with new keys. A rotation that was already pending stays pending and can be executed when its own timelock ends; cancel it first if its keys are suspect too. A stolen operator key cannot choose outputs, only withhold. |
-| Unexpected `pending KEY ROTATION / FEE CHANGE / ADMIN TRANSFER` alert | Two admin signer keys were used without your knowledge. If you still control two signers, cancel it (`v2_rotate.mjs cancel`, `cancel-fee` or `cancel-admin-transfer`) and replace the signers. If you do not, you cannot stop it: tell users immediately; the timelock (~4 h for a rotation, ~12 h for an admin transfer) is their time to stop using the contract. Neither can change a result or the code. |
+| Operator key suspected stolen | `v2_rotate.mjs revoke <active epoch>` (2 signers, immediate). Pending requests become refundable at once; new requests stop until a rotation executes (4 h). Then `propose` with new keys. A rotation that was already pending stays pending and can be executed when its own timelock ends; cancel it first if its keys are suspect too. A stolen operator key cannot choose outputs, only withhold. |
+| Unexpected `pending KEY ROTATION / FEE CHANGE / ADMIN TRANSFER` alert | Two admin signer keys were used without your knowledge. If you still control two signers, cancel it (`v2_rotate.mjs cancel`, `cancel-fee` or `cancel-admin-transfer`) and replace the signers. If you do not, you cannot stop it: tell users immediately; the timelock (4 h for a rotation, 12 h for an admin transfer) is their time to stop using the contract. Neither can change a result or the code. |
 | Worker down | Requests expire after 5 minutes and are refundable. Restart; it recovers open requests from recent events. |
 | Planned key rotation | Runbook in `V2_SECURITY_MODEL.md`. |
-| Changing the fee | `v2_rotate.mjs propose-fee <stroops>` (2 signers), wait the admin timelock (~12 h), `execute-fee`. Run the monitor with `MONITOR_EXPECT=fee` meanwhile. Only later requests pay the new fee. |
+| Changing the fee | `v2_rotate.mjs propose-fee <stroops>` (2 signers), wait the admin timelock (12 h), `execute-fee`. Run the monitor with `MONITOR_EXPECT=fee` meanwhile. Only later requests pay the new fee. |
 | A call is refused | The error is `Error(Contract, #N)`: look N up in the `Error` enum (`soroban-contract/src/lib.rs`) or let the JS SDK name it. |

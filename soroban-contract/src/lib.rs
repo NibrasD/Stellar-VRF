@@ -87,13 +87,19 @@ pub const EXPIRY_ROUNDS: u64 = 28_800;
 const MAX_CONTEXT_LEN: u32 = 1024;
 pub const MAX_DERIVE_DOMAIN_LEN: u32 = 64;
 
+/// Timelocks are measured in seconds of ledger close time, not in ledgers:
+/// the time between ledgers is a network parameter that can change (Protocol
+/// 30 already records close times in milliseconds), and a timelock counted in
+/// ledgers would shrink with it. The fulfillment and refund windows are
+/// time-based too (drand rounds).
+///
 /// Minimum timelocks (compile-time floors). Constructor rejects lower values.
-pub const MIN_ROTATION_TIMELOCK_LEDGERS: u32 = 2_880; // ~4 hours
-pub const MIN_ADMIN_TIMELOCK_LEDGERS: u32 = 8_640; // ~12 hours
-/// Upper bound for both timelocks (~30 days). A larger value (for example
-/// seconds passed where ledgers are expected) would make key rotation, fee
-/// changes and admin transfer impossible for the life of the contract.
-pub const MAX_TIMELOCK_LEDGERS: u32 = 518_400;
+pub const MIN_ROTATION_TIMELOCK_SECS: u64 = 14_400; // 4 hours
+pub const MIN_ADMIN_TIMELOCK_SECS: u64 = 43_200; // 12 hours
+/// Upper bound for both timelocks (30 days). A larger value (for example
+/// milliseconds passed where seconds are expected) would make key rotation,
+/// fee changes and admin transfer impossible for the life of the contract.
+pub const MAX_TIMELOCK_SECS: u64 = 2_592_000;
 
 const CONTRACT_VERSION_INIT: u32 = 2;
 const STORAGE_VERSION_INIT: u32 = 1;
@@ -144,24 +150,30 @@ pub struct PendingRotation {
     pub new_epoch: EpochData,
     pub new_epoch_id: u32,
     pub source_epoch_id: u32,
-    pub proposed_ledger: u32,
-    pub execute_after_ledger: u32,
+    /// Ledger close time (Unix seconds) of the proposal.
+    pub proposed_at: u64,
+    /// Executable once the ledger close time is at or after this.
+    pub execute_after: u64,
 }
 
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct PendingFeeChange {
     pub new_fee_amount: i128,
-    pub proposed_ledger: u32,
-    pub execute_after_ledger: u32,
+    /// Ledger close time (Unix seconds) of the proposal.
+    pub proposed_at: u64,
+    /// Executable once the ledger close time is at or after this.
+    pub execute_after: u64,
 }
 
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct PendingAdminTransfer {
     pub new_admin: Address,
-    pub proposed_ledger: u32,
-    pub execute_after_ledger: u32,
+    /// Ledger close time (Unix seconds) of the proposal.
+    pub proposed_at: u64,
+    /// Executable once the ledger close time is at or after this.
+    pub execute_after: u64,
 }
 
 /// The oracle's proof. The BLS public key is not part of it: it is read from the
@@ -286,8 +298,8 @@ pub enum DataKey {
     ActiveEpochId,
     ContractVersion,
     StorageVersion,
-    RotTimelockLedgers,
-    AdminTimelockLedgers,
+    RotTimelockSecs,
+    AdminTimelockSecs,
     PendingRot,
     PendingAdminXfer,
     PendingFee,
@@ -334,7 +346,7 @@ impl VRFOracleContract {
     /// # Enforced invariants
     /// - `admin != oracle_address` (role separation)
     /// - `MIN_ROUND_OFFSET <= round_offset <= MAX_ROUND_OFFSET`
-    /// - timelocks between their compile-time floors and `MAX_TIMELOCK_LEDGERS`
+    /// - timelocks between their compile-time floors and `MAX_TIMELOCK_SECS`
     /// - the drand genesis is not in the future
     /// - BLS keys are valid G2 subgroup points, not infinity, not the generator,
     ///   and the oracle key differs from the drand key
@@ -350,22 +362,20 @@ impl VRFOracleContract {
         round_offset: u32,
         fee_token: Address,
         fee_amount: i128,
-        rotation_timelock_ledgers: u32,
-        admin_timelock_ledgers: u32,
+        rotation_timelock_secs: u64,
+        admin_timelock_secs: u64,
         max_fee_amount: i128,
     ) {
         if admin == oracle_address {
             panic_with_error!(env, Error::AdminIsOperator);
         }
-        if rotation_timelock_ledgers < MIN_ROTATION_TIMELOCK_LEDGERS {
+        if rotation_timelock_secs < MIN_ROTATION_TIMELOCK_SECS {
             panic_with_error!(env, Error::TimelockBelowMinimum);
         }
-        if admin_timelock_ledgers < MIN_ADMIN_TIMELOCK_LEDGERS {
+        if admin_timelock_secs < MIN_ADMIN_TIMELOCK_SECS {
             panic_with_error!(env, Error::TimelockBelowMinimum);
         }
-        if rotation_timelock_ledgers > MAX_TIMELOCK_LEDGERS
-            || admin_timelock_ledgers > MAX_TIMELOCK_LEDGERS
-        {
+        if rotation_timelock_secs > MAX_TIMELOCK_SECS || admin_timelock_secs > MAX_TIMELOCK_SECS {
             panic_with_error!(env, Error::TimelockAboveMaximum);
         }
         if drand_period == 0 {
@@ -418,8 +428,8 @@ impl VRFOracleContract {
         inst.set(&DataKey::ActiveEpochId, &1u32);
         inst.set(&DataKey::ContractVersion, &CONTRACT_VERSION_INIT);
         inst.set(&DataKey::StorageVersion, &STORAGE_VERSION_INIT);
-        inst.set(&DataKey::RotTimelockLedgers, &rotation_timelock_ledgers);
-        inst.set(&DataKey::AdminTimelockLedgers, &admin_timelock_ledgers);
+        inst.set(&DataKey::RotTimelockSecs, &rotation_timelock_secs);
+        inst.set(&DataKey::AdminTimelockSecs, &admin_timelock_secs);
         bump_instance(&env);
 
         env.events()
@@ -715,8 +725,9 @@ impl VRFOracleContract {
         }
 
         let current_ledger = env.ledger().sequence();
-        let timelock: u32 = inst_get(&env, &DataKey::RotTimelockLedgers);
-        let execute_after = current_ledger
+        let now = env.ledger().timestamp();
+        let timelock: u64 = inst_get(&env, &DataKey::RotTimelockSecs);
+        let execute_after = now
             .checked_add(timelock)
             .unwrap_or_else(|| panic_with_error!(env, Error::Overflow));
         let active_id: u32 = inst_get(&env, &DataKey::ActiveEpochId);
@@ -730,8 +741,8 @@ impl VRFOracleContract {
             },
             new_epoch_id,
             source_epoch_id: active_id,
-            proposed_ledger: current_ledger,
-            execute_after_ledger: execute_after,
+            proposed_at: now,
+            execute_after,
         };
         env.storage()
             .instance()
@@ -756,7 +767,7 @@ impl VRFOracleContract {
             .get::<DataKey, Option<PendingRotation>>(&DataKey::PendingRot)
             .unwrap_or(None)
             .unwrap_or_else(|| panic_with_error!(env, Error::NoPendingRotation));
-        if env.ledger().sequence() < pending.execute_after_ledger {
+        if env.ledger().timestamp() < pending.execute_after {
             panic_with_error!(env, Error::TimelockNotElapsed);
         }
         // The admin may have changed since the proposal (admin transfer).
@@ -861,9 +872,9 @@ impl VRFOracleContract {
             panic_with_error!(env, Error::FeeOutOfRange);
         }
 
-        let current_ledger = env.ledger().sequence();
-        let timelock: u32 = inst_get(&env, &DataKey::AdminTimelockLedgers);
-        let execute_after = current_ledger
+        let now = env.ledger().timestamp();
+        let timelock: u64 = inst_get(&env, &DataKey::AdminTimelockSecs);
+        let execute_after = now
             .checked_add(timelock)
             .unwrap_or_else(|| panic_with_error!(env, Error::Overflow));
 
@@ -871,8 +882,8 @@ impl VRFOracleContract {
             &DataKey::PendingFee,
             &Some(PendingFeeChange {
                 new_fee_amount,
-                proposed_ledger: current_ledger,
-                execute_after_ledger: execute_after,
+                proposed_at: now,
+                execute_after,
             }),
         );
         bump_instance(&env);
@@ -892,7 +903,7 @@ impl VRFOracleContract {
             .get::<DataKey, Option<PendingFeeChange>>(&DataKey::PendingFee)
             .unwrap_or(None)
             .unwrap_or_else(|| panic_with_error!(env, Error::NoPendingFeeChange));
-        if env.ledger().sequence() < pending.execute_after_ledger {
+        if env.ledger().timestamp() < pending.execute_after {
             panic_with_error!(env, Error::TimelockNotElapsed);
         }
 
@@ -946,9 +957,9 @@ impl VRFOracleContract {
         }
         new_admin.require_auth();
 
-        let current_ledger = env.ledger().sequence();
-        let timelock: u32 = inst_get(&env, &DataKey::AdminTimelockLedgers);
-        let execute_after = current_ledger
+        let now = env.ledger().timestamp();
+        let timelock: u64 = inst_get(&env, &DataKey::AdminTimelockSecs);
+        let execute_after = now
             .checked_add(timelock)
             .unwrap_or_else(|| panic_with_error!(env, Error::Overflow));
 
@@ -956,8 +967,8 @@ impl VRFOracleContract {
             &DataKey::PendingAdminXfer,
             &Some(PendingAdminTransfer {
                 new_admin: new_admin.clone(),
-                proposed_ledger: current_ledger,
-                execute_after_ledger: execute_after,
+                proposed_at: now,
+                execute_after,
             }),
         );
         bump_instance(&env);
@@ -977,7 +988,7 @@ impl VRFOracleContract {
             .get::<DataKey, Option<PendingAdminTransfer>>(&DataKey::PendingAdminXfer)
             .unwrap_or(None)
             .unwrap_or_else(|| panic_with_error!(env, Error::NoPendingAdminTransfer));
-        if env.ledger().sequence() < pending.execute_after_ledger {
+        if env.ledger().timestamp() < pending.execute_after {
             panic_with_error!(env, Error::TimelockNotElapsed);
         }
         // The operator may have rotated since the proposal.
