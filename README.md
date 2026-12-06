@@ -63,7 +63,7 @@ change a result or the code. Details: [`docs/V2_SECURITY_MODEL.md`](docs/V2_SECU
 
 | Network | Contract | Status |
 |---|---|---|
-| Mainnet | `CONTRACT_ID_AFTER_MAINNET_DEPLOYMENT` | Not deployed yet. Launch steps: [`docs/MAINNET_LAUNCH.md`](docs/MAINNET_LAUNCH.md) |
+| Mainnet | [`CBJT2EP7R2TQKK7BUD7TGINBK75VJEMFPFJBQBS2KSGWS4RZMQKDQNNU`](https://stellar.expert/explorer/public/contract/CBJT2EP7R2TQKK7BUD7TGINBK75VJEMFPFJBQBS2KSGWS4RZMQKDQNNU) | Live since 2026-12-06. WASM hash `776135101f817a851ed11112b5753ad230f3285c91b176e8955dc406cf9aa9e1` (commit `af8aafc`); deployment record: [`oracle-worker/deployed.v2.mainnet.json`](oracle-worker/deployed.v2.mainnet.json) |
 | Testnet | deployed per test run; addresses and transactions are in the [security review](docs/SECURITY_REVIEW_V2.md#testnet-check-of-the-fixes) | Validated |
 
 The first version of the contract (V1, Mainnet
@@ -85,7 +85,7 @@ import { VrfClient, VrfContractError, Networks } from "stellar-vrf-sdk";
 import { Keypair } from "@stellar/stellar-sdk";
 
 const client = new VrfClient({
-  contractId: "CONTRACT_ID_AFTER_MAINNET_DEPLOYMENT",
+  contractId: "CBJT2EP7R2TQKK7BUD7TGINBK75VJEMFPFJBQBS2KSGWS4RZMQKDQNNU",
   rpcUrl: "https://mainnet.sorobanrpc.com",
   networkPassphrase: Networks.PUBLIC,
   // Server-side only. Never put a secret key in a web page.

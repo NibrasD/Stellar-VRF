@@ -21,7 +21,7 @@ independently auditable.
 > [security model](https://github.com/NibrasD/Stellar-VRF/blob/main/docs/V2_SECURITY_MODEL.md).
 
 **SDK 3.x is for the V2 contract.** Mainnet contract id:
-`CONTRACT_ID_AFTER_MAINNET_DEPLOYMENT` (the current address is always in the
+`CBJT2EP7R2TQKK7BUD7TGINBK75VJEMFPFJBQBS2KSGWS4RZMQKDQNNU` (the current address is always in the
 [repository README](https://github.com/NibrasD/Stellar-VRF#deployments)).
 SDK 2.x is for the earlier V1 contract and does not work with V2.
 
@@ -70,7 +70,7 @@ import { VrfClient, Networks } from "stellar-vrf-sdk";
 import { Keypair } from "@stellar/stellar-sdk";
 
 const client = new VrfClient({
-  contractId: "CONTRACT_ID_AFTER_MAINNET_DEPLOYMENT",
+  contractId: "CBJT2EP7R2TQKK7BUD7TGINBK75VJEMFPFJBQBS2KSGWS4RZMQKDQNNU",
   rpcUrl: "https://mainnet.sorobanrpc.com",
   networkPassphrase: Networks.PUBLIC,
   // Server-side only: load the key from your secret store / environment.
