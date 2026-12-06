@@ -4,11 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Stellar VRF Oracle — Dashboard</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="preload" href="../assets/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="../assets/site.css" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: 'Inter', sans-serif; background: #060b18; color: #e0e6f0; min-height: 100vh; }
+    body { font-family: 'Geist', sans-serif; background: #060b18; color: #e0e6f0; min-height: 100vh; }
 
     /* ── Header ── */
     .header {
@@ -43,7 +43,7 @@
     .net-switcher { display: flex; gap: 6px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); padding: 4px; border-radius: 10px; }
     .net-btn {
       padding: 5px 14px; border-radius: 7px; cursor: pointer;
-      font-size: 0.75rem; font-weight: 500; font-family: 'Inter', sans-serif;
+      font-size: 0.75rem; font-weight: 500; font-family: 'Geist', sans-serif;
       border: none; background: transparent; color: #64748b;
       transition: all 0.2s;
     }
@@ -67,7 +67,7 @@
     }
     .stat-card .icon { font-size: 1.4rem; margin-bottom: 10px; display: block; }
     .stat-card .label { color: #64748b; font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 8px; }
-    .stat-card .value { font-size: 2rem; font-weight: 700; color: #60a5fa; font-family: 'JetBrains Mono', monospace; letter-spacing: -1px; }
+    .stat-card .value { font-size: 2rem; font-weight: 700; color: #60a5fa; font-family: 'Geist Mono', monospace; letter-spacing: -1px; }
     .stat-card .sub { color: #374151; font-size: 0.7rem; margin-top: 6px; font-weight: 500; }
 
     /* ── Sections ── */
@@ -86,27 +86,29 @@
       padding: 20px 24px; display: flex; gap: 32px; align-items: center; flex-wrap: wrap;
     }
     .drand-info .label { color: #475569; font-size: 0.68rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 4px; }
-    .drand-info .value { color: #e0e6f0; font-family: 'JetBrains Mono', monospace; font-size: 0.9rem; font-weight: 500; }
+    .drand-info .value { color: #e0e6f0; font-family: 'Geist Mono', monospace; font-size: 0.9rem; font-weight: 500; }
     .progress-bar { flex: 1; min-width: 120px; background: rgba(255,255,255,0.05); border-radius: 99px; height: 6px; overflow: hidden; }
     .progress-fill { height: 100%; background: linear-gradient(90deg, #3b82f6, #8b5cf6); border-radius: 99px; transition: width 0.5s ease; box-shadow: 0 0 8px rgba(139,92,246,0.4); }
 
     /* ── Activity table ── */
-    .table { background: linear-gradient(135deg, #0d1526 0%, #111827 100%); border: 1px solid rgba(59,130,246,0.15); border-radius: 14px; overflow: hidden; }
+    .table { background: linear-gradient(135deg, #0d1526 0%, #111827 100%); border: 1px solid rgba(59,130,246,0.15); border-radius: 14px; overflow-x: auto; overflow-y: hidden; }
+    .table-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .table-header { color: #64748b !important; }
     .table-header {
-      display: grid; grid-template-columns: 70px 80px 1fr 1fr 100px;
+      display: grid; grid-template-columns: minmax(150px, 1.1fr) 110px minmax(120px, 1fr) minmax(110px, 1fr) 130px; column-gap: 16px; min-width: 720px;
       padding: 12px 22px; background: rgba(0,0,0,0.2);
       color: #374151; font-size: 0.68rem; font-weight: 700;
       text-transform: uppercase; letter-spacing: 0.08em;
     }
     .table-row {
-      display: grid; grid-template-columns: 70px 80px 1fr 1fr 100px;
+      display: grid; grid-template-columns: minmax(150px, 1.1fr) 110px minmax(120px, 1fr) minmax(110px, 1fr) 130px; column-gap: 16px; min-width: 720px;
       padding: 13px 22px; border-top: 1px solid rgba(255,255,255,0.04);
-      font-size: 0.78rem; align-items: center; font-family: 'JetBrains Mono', monospace;
+      font-size: 0.78rem; align-items: center; font-family: 'Geist Mono', monospace;
       transition: background 0.15s;
     }
     .table-row:hover { background: rgba(96,165,250,0.04); }
-    .badge-ok { background: rgba(16,185,129,0.12); color: #34d399; border: 1px solid rgba(16,185,129,0.25); padding: 3px 10px; border-radius: 20px; font-size: 0.67rem; font-weight: 600; font-family: 'Inter', sans-serif; }
-    .badge-pending { background: rgba(96,165,250,0.1); color: #60a5fa; border: 1px solid rgba(96,165,250,0.2); padding: 3px 10px; border-radius: 20px; font-size: 0.67rem; font-weight: 600; font-family: 'Inter', sans-serif; }
+    .badge-ok { background: rgba(16,185,129,0.12); color: #34d399; border: 1px solid rgba(16,185,129,0.25); padding: 3px 10px; border-radius: 20px; font-size: 0.67rem; font-weight: 600; font-family: 'Geist', sans-serif; }
+    .badge-pending { background: rgba(96,165,250,0.1); color: #60a5fa; border: 1px solid rgba(96,165,250,0.2); padding: 3px 10px; border-radius: 20px; font-size: 0.67rem; font-weight: 600; font-family: 'Geist', sans-serif; }
     .hash-link { color: #60a5fa; text-decoration: none; }
     .hash-link:hover { color: #93c5fd; text-decoration: underline; }
 
@@ -127,11 +129,24 @@
     }
     .nav-link:hover { color: #94a3b8; }
     .nav-link.active { color: #60a5fa; border-bottom-color: #3b82f6; }
+
+    #contract-display { word-break: break-all; }
+
+    /* ── Narrow screens ── */
+    @media (max-width: 760px) {
+      .header { flex-wrap: wrap; gap: 12px; padding: 14px 16px; }
+      .header > div { flex-wrap: wrap; }
+      .site-nav { padding: 0 8px; overflow-x: auto; }
+      .grid { padding: 20px 16px 16px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+      .section { padding: 0 16px 24px; }
+      .error-box { margin: 0 16px 16px; }
+      .drand-card { gap: 18px; }
+    }
   </style>
 </head>
 <body>
   <div class="header">
-    <h1>📊 Stellar VRF Oracle — Dashboard</h1>
+    <h1><a class="brand home-link" href="../" aria-label="Stellar VRF home"><svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="bm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#bm)"/><path d="M16 6c.9 5.6 4.4 9.1 10 10-5.6.9-9.1 4.4-10 10-.9-5.6-4.4-9.1-10-10 5.6-.9 9.1-4.4 10-10z" fill="#fff"/></svg></a>Stellar VRF Oracle — Dashboard</h1>
     <div style="display:flex;gap:12px;align-items:center">
       <div class="net-switcher">
         <button class="net-btn" id="btn-testnet" onclick="switchNetwork('testnet')">Testnet</button>
@@ -143,9 +158,9 @@
   </div>
 
   <nav class="site-nav">
-    <a href="../dashboard/" class="nav-link active">📊 Dashboard</a>
-    <a href="../playground/" class="nav-link">🔬 Playground</a>
-    <a href="../example-dapp/" class="nav-link">📘 Integration Guide</a>
+    <a href="../dashboard/" class="nav-link active"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>Dashboard</a>
+    <a href="../playground/" class="nav-link"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>Playground</a>
+    <a href="../example-dapp/" class="nav-link"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>Integration Guide</a>
   </nav>
 
   <div id="error-area"></div>
@@ -179,7 +194,7 @@
   </div>
 
   <div class="section">
-    <h2 class="section-title">⚡ drand Chain Status</h2>
+    <h2 class="section-title">drand Chain Status</h2>
     <div class="drand-card">
       <div class="drand-info"><div class="label">Chain</div><div class="value">quicknet</div></div>
       <div class="drand-info"><div class="label">Period</div><div class="value">3 seconds</div></div>
@@ -190,7 +205,7 @@
   </div>
 
   <div class="section">
-    <h2 class="section-title">📋 Recent VRF Activity</h2>
+    <h2 class="section-title">Recent VRF Activity</h2>
     <div class="table">
       <div class="table-header">
         <span>Req ID</span>
@@ -269,7 +284,7 @@
     function esc(s){const d=document.createElement('div');d.textContent=s;return d.innerHTML;}
     function showError(msg) {
       document.getElementById("error-area").innerHTML =
-        `<div class="error-box">⚠️ ${esc(msg)}</div>`;
+        `<div class="error-box">${esc(msg)}</div>`;
     }
     function hideError() {
       document.getElementById("error-area").innerHTML = "";
@@ -506,7 +521,7 @@
             <span>${reqTxLink
               ? `<a class="hash-link" style="white-space:nowrap" href="${esc(reqTxLink)}" target="_blank" rel="noopener noreferrer" title="${fullReqId}">#${safeReqId} ↗</a>`
               : `<span style="color:#93c5fd;white-space:nowrap" title="${fullReqId}">#${safeReqId}</span>`}</span>
-            <span style="color:#475569">${safeLedger}</span>
+            <span style="color:#94a3b8">${safeLedger}</span>
             <span>
               <a class="hash-link" href="${esc(acctLink)}" target="_blank" rel="noopener noreferrer" title="${safeReq}">
                 ${safeReqShort}…
@@ -519,7 +534,7 @@
                 ? (refundTxLink
                     ? `<a class="hash-link" href="${esc(refundTxLink)}" target="_blank" rel="noopener noreferrer"><span class="badge-pending">↩ Refunded ↗</span></a>`
                     : `<span class="badge-pending">↩ Refunded</span>`)
-                : `<span class="badge-pending">⏳ Pending</span>`}</span>
+                : `<span class="badge-pending">Pending</span>`}</span>
           </div>`;
       }).join("");
     }

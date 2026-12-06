@@ -25,9 +25,9 @@ independently auditable.
 [repository README](https://github.com/NibrasD/Stellar-VRF#deployments)).
 SDK 2.x is for the earlier V1 contract and does not work with V2.
 
-- 🔬 [Interactive Playground](https://nibrasd.github.io/Stellar-VRF/playground/)
-- 📊 [Live Dashboard](https://nibrasd.github.io/Stellar-VRF/dashboard/)
-- 📖 [Integration Guide](https://nibrasd.github.io/Stellar-VRF/example-dapp/)
+- 🔬 [Interactive Playground](https://stellarvrf.dev/playground/)
+- 📊 [Live Dashboard](https://stellarvrf.dev/dashboard/)
+- 📖 [Integration Guide](https://stellarvrf.dev/example-dapp/)
 - 🦀 Rust SDK: [`stellar-vrf-sdk`](https://crates.io/crates/stellar-vrf-sdk)
 
 ## Requirements

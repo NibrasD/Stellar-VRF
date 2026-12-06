@@ -37,6 +37,8 @@ jobs:
           cp dashboard/index.html    _site/dashboard/index.html
           cp playground/index.html   _site/playground/index.html
           cp example-dapp/index.html _site/example-dapp/index.html
+          # Shared stylesheet and self-hosted fonts (Geist, SIL OFL 1.1).
+          cp -r assets _site/assets
           # Disable Jekyll so files are served verbatim.
           touch _site/.nojekyll
 
@@ -65,3 +67,7 @@ jobs:
           publish_dir: ./_site
           publish_branch: gh-pages
           force_orphan: true
+          # Custom domain. force_orphan rewrites the branch on every run, so the
+          # CNAME file must be written here, or each deploy would drop the domain
+          # that Settings -> Pages added.
+          cname: stellarvrf.dev

@@ -4,11 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Stellar VRF — Randomness Playground</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="preload" href="../assets/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="../assets/site.css" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: 'Inter', sans-serif; background: #060b18; color: #e0e6f0; min-height: 100vh; }
+    body { font-family: 'Geist', sans-serif; background: #060b18; color: #e0e6f0; min-height: 100vh; }
 
     /* ── Header ── */
     .header {
@@ -28,7 +28,7 @@
 
     /* ── Network switcher (header) ── */
     #btn-testnet, #btn-mainnet {
-      font-family: 'Inter', sans-serif !important;
+      font-family: 'Geist', sans-serif !important;
       font-weight: 500 !important;
       transition: all 0.2s !important;
       cursor: pointer;
@@ -38,7 +38,7 @@
     .tabs { display: flex; gap: 4px; margin-bottom: 24px; flex-wrap: wrap; padding: 4px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06); border-radius: 12px; width: fit-content; }
     .tab {
       padding: 8px 18px; border-radius: 8px; cursor: pointer;
-      font-size: 0.82rem; font-weight: 500; font-family: 'Inter', sans-serif;
+      font-size: 0.82rem; font-weight: 500; font-family: 'Geist', sans-serif;
       border: none; background: transparent; color: #475569;
       transition: all 0.2s;
     }
@@ -73,7 +73,7 @@
     input, select, textarea {
       background: rgba(0,0,0,0.3); border: 1px solid rgba(59,130,246,0.2);
       color: #e0e6f0; padding: 10px 14px; border-radius: 10px;
-      font-family: 'JetBrains Mono', monospace; font-size: 0.88rem; width: 100%;
+      font-family: 'Geist Mono', monospace; font-size: 0.88rem; width: 100%;
       transition: border-color 0.2s, box-shadow 0.2s;
     }
     input:focus, select:focus { outline: none; border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,0.12); }
@@ -83,7 +83,7 @@
       background: linear-gradient(135deg, #1e40af, #2563eb);
       color: #fff; border: none; padding: 11px 24px;
       border-radius: 10px; cursor: pointer;
-      font-family: 'Inter', sans-serif; font-size: 0.88rem; font-weight: 600;
+      font-family: 'Geist', sans-serif; font-size: 0.88rem; font-weight: 600;
       margin-top: 16px; transition: all 0.2s;
       box-shadow: 0 4px 14px rgba(37,99,235,0.3);
     }
@@ -99,7 +99,7 @@
       font-size: 2.8rem; font-weight: 700; text-align: center; padding: 20px 0 8px;
       background: linear-gradient(135deg, #86efac, #34d399);
       -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-      font-family: 'JetBrains Mono', monospace; letter-spacing: -2px;
+      font-family: 'Geist Mono', monospace; letter-spacing: -2px;
     }
     .result-label { color: #374151; font-size: 0.72rem; text-align: center; margin-bottom: 8px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
 
@@ -108,7 +108,7 @@
       background: rgba(0,0,0,0.4); border: 1px solid rgba(59,130,246,0.1);
       border-radius: 10px; padding: 12px 16px; margin-top: 12px;
       font-size: 0.76rem; max-height: 200px; overflow-y: auto;
-      font-family: 'JetBrains Mono', monospace;
+      font-family: 'Geist Mono', monospace;
     }
     .log::-webkit-scrollbar { width: 4px; }
     .log::-webkit-scrollbar-track { background: transparent; }
@@ -126,7 +126,7 @@
       border-radius: 10px; padding: 12px;
     }
     .pf .name { color: #60a5fa; font-size: 0.68rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 4px; }
-    .pf .val { color: #34d399; font-size: 0.68rem; word-break: break-all; font-family: 'JetBrains Mono', monospace; }
+    .pf .val { color: #34d399; font-size: 0.68rem; word-break: break-all; font-family: 'Geist Mono', monospace; }
     .pf .desc { color: #374151; font-size: 0.65rem; margin-top: 4px; }
 
     /* ── Spinner ── */
@@ -156,40 +156,40 @@
 <body>
   <div class="header">
     <div style="flex:1">
-      <h1>🔬 VRF Randomness Playground</h1>
+      <h1><a class="brand home-link" href="../" aria-label="Stellar VRF home"><svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="bm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#bm)"/><path d="M16 6c.9 5.6 4.4 9.1 10 10-5.6.9-9.1 4.4-10 10-.9-5.6-4.4-9.1-10-10 5.6-.9 9.1-4.4 10-10z" fill="#fff"/></svg></a>VRF Randomness Playground</h1>
       <p id="header-desc">Submit real on-chain VRF requests and watch the oracle fulfill them live.</p>
     </div>
     <div style="display:flex;gap:8px;align-items:center">
       <button id="btn-testnet" onclick="switchNetwork('testnet')"
-        style="padding:7px 16px;border-radius:8px;border:1px solid #3b82f6;background:#1e40af;color:#fff;font-size:0.82rem;cursor:pointer;font-family:Inter,sans-serif">
+        style="padding:7px 16px;border-radius:8px;border:1px solid #3b82f6;background:#1e40af;color:#fff;font-size:0.82rem;cursor:pointer;font-family:'Geist',sans-serif">
         Testnet
       </button>
       <button id="btn-mainnet" onclick="switchNetwork('mainnet')"
-        style="padding:7px 16px;border-radius:8px;border:1px solid #1e3a5f;background:transparent;color:#94a3b8;font-size:0.82rem;cursor:pointer;font-family:Inter,sans-serif">
+        style="padding:7px 16px;border-radius:8px;border:1px solid #1e3a5f;background:transparent;color:#94a3b8;font-size:0.82rem;cursor:pointer;font-family:'Geist',sans-serif">
         Mainnet
       </button>
     </div>
   </div>
 
   <nav class="site-nav">
-    <a href="../dashboard/" class="nav-link">📊 Dashboard</a>
-    <a href="../playground/" class="nav-link active">🔬 Playground</a>
-    <a href="../example-dapp/" class="nav-link">📘 Integration Guide</a>
+    <a href="../dashboard/" class="nav-link"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>Dashboard</a>
+    <a href="../playground/" class="nav-link active"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>Playground</a>
+    <a href="../example-dapp/" class="nav-link"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>Integration Guide</a>
   </nav>
 
   <div class="container">
 
     <div class="info-box" id="network-info-box">
-      ⚠️ Connected to <strong>Stellar Testnet</strong>. Keys are never sent to any server.
+      Connected to <strong>Stellar Testnet</strong>. Keys are never sent to any server.
       Need a funded testnet account?
       <a class="tx-link" href="https://laboratory.stellar.org/#account-creator?network=test" target="_blank" rel="noopener noreferrer">Create on Stellar Lab ↗</a>
       <div style="margin-top:6px;font-size:0.75rem;color:#94a3b8">Note: Stellar Testnet is periodically reset by SDF. Contract addresses may change after resets, and the Testnet oracle runs on a best-effort basis.</div>
     </div>
 
     <div class="card" style="margin-bottom:24px">
-      <h2 id="keypair-title">🔑 Connect a signer</h2>
+      <h2 id="keypair-title">Connect a signer</h2>
       <p style="margin-bottom:10px">Only needed to <em>submit</em> a request. Proof Explorer, Verify and Derivation work without any account.</p>
-      <button type="button" class="primary" id="freighter-btn" onclick="connectFreighter()">🔐 Connect Varial wallet</button>
+      <button type="button" class="primary" id="freighter-btn" onclick="connectFreighter()">Connect Varial wallet</button>
       <div style="margin-top:6px">
         <small style="color:#6b7280">Recommended. Your key stays in the wallet; you approve every transaction there.
           <a class="tx-link" href="https://varialwallet.com/" target="_blank" rel="noopener noreferrer">Get Varial ↗</a></small>
@@ -204,21 +204,21 @@
             Need one? <a class="tx-link" href="https://laboratory.stellar.org/#account-creator?network=test" target="_blank" rel="noopener noreferrer">Create on Stellar Lab ↗</a>
           </small>
         </div>
-        <button type="button" class="primary" onclick="initClient()">🔗 Connect Testnet key</button>
+        <button type="button" class="primary" onclick="initClient()">Connect Testnet key</button>
       </form>
       <div id="connect-status" style="color:#6b7280;font-size:0.8rem;margin-top:10px"></div>
     </div>
 
     <div class="tabs">
-      <div class="tab active" onclick="switchTab('random')">🔢 Random Number</div>
-      <div class="tab" onclick="switchTab('proof')">🔍 Proof Explorer</div>
-      <div class="tab" onclick="switchTab('verify')">✅ Verify On-Chain</div>
+      <div class="tab active" onclick="switchTab('random')">Random Number</div>
+      <div class="tab" onclick="switchTab('proof')">Proof Explorer</div>
+      <div class="tab" onclick="switchTab('verify')">Verify On-Chain</div>
     </div>
 
     <!-- RANDOM NUMBER GENERATOR -->
     <div class="panel active" id="panel-random">
       <div class="card">
-        <h2>🔢 Verifiable Random Number</h2>
+        <h2>Verifiable Random Number</h2>
         <p>Generates a publicly verifiable random number on-chain using a BLS12-381 VRF and drand. Useful for fair selection, audit sampling or NFT trait assignment. The proof is checked on-chain against the registered oracle and drand keys; the oracle operator remains a trusted party (it can rotate those keys; see the <a class="tx-link" href="https://github.com/NibrasD/Stellar-VRF/blob/main/docs/THREAT_MODEL.md#trust-assumptions" target="_blank" rel="noopener noreferrer">threat model ↗</a>).</p>
         <label>From (inclusive)</label>
         <input type="number" id="random-sides" value="1" min="1" />
@@ -226,7 +226,7 @@
         <input type="number" id="random-max" value="1000" min="2" />
         <label>Context / Purpose</label>
         <input type="text" id="random-context" value="random-selection" placeholder="e.g. audit-sample, nft-trait, team-assignment" />
-        <button class="primary" id="random-btn" onclick="rollRandom()" disabled>🔢 Generate Random Number</button>
+        <button class="primary" id="random-btn" onclick="rollRandom()" disabled>Generate Random Number</button>
         <div class="output" id="random-output" style="text-align:center;color:#374151">Connect a signer above first</div>
         <div class="log" id="random-log" style="display:none"></div>
       </div>
@@ -235,11 +235,11 @@
     <!-- PROOF EXPLORER -->
     <div class="panel" id="panel-proof">
       <div class="card">
-        <h2>🔍 Proof Explorer</h2>
+        <h2>Proof Explorer</h2>
         <p>Enter a fulfilled request ID to inspect its full BLS-VRF proof. Data is fetched live from the Soroban RPC — no keypair required.</p>
         <label>Request ID</label>
         <input type="text" inputmode="numeric" pattern="[0-9]*" id="proof-id" placeholder="e.g. 12819282031553731624" autocomplete="off" />
-        <button class="primary" onclick="exploreProof()">🔍 Fetch Proof</button>
+        <button class="primary" onclick="exploreProof()">Fetch Proof</button>
         <div id="proof-result"></div>
       </div>
     </div>
@@ -247,15 +247,15 @@
     <!-- VERIFY -->
     <div class="panel" id="panel-verify">
       <div class="card">
-        <h2>✅ Verify On-Chain</h2>
+        <h2>Verify On-Chain</h2>
         <p>Check whether a request has been fulfilled and its BLS12-381 pairing proof verified on-chain. The proof stays in contract storage until <code>cleanup_proof()</code> removes it or Soroban storage TTL archives it; the <code>fulfill</code> transaction remains the permanent record. The <code>Fulfilled</code> flag and <code>beta</code> survive <code>cleanup_proof()</code>.</p>
         <label>Request ID</label>
         <input type="text" inputmode="numeric" pattern="[0-9]*" id="verify-id" placeholder="e.g. 12819282031553731624" autocomplete="off" />
-        <button class="primary" onclick="verifyOnChain()">✅ Check Fulfillment Status</button>
+        <button class="primary" onclick="verifyOnChain()">Check Fulfillment Status</button>
         <div class="output" id="verify-output" style="text-align:center;color:#374151">Enter a request ID to check</div>
       </div>
       <div class="card">
-        <h2>🧮 Client-side Range Derivation</h2>
+        <h2>Client-side Range Derivation</h2>
         <p>Reproduces the contract's <code>derive_random_in_range(request_id, max)</code> (v2: <code>sha256("VREP_DERIVE_V2" ‖ 0x02 ‖ request_id ‖ max ‖ beta)</code> with exact two-candidate rejection sampling) entirely in your browser. The range is inclusive: result = Min + derive_random_in_range(id, Max − Min + 1).
         Use <em>Derive</em> for a purely offline result, or <em>Derive &amp; compare with on-chain</em> to load the beta of a fulfilled request from the contract and check that the browser and <code>derive_random_in_range()</code> return the same value.</p>
         <label>Request ID</label>
@@ -266,8 +266,8 @@
         <input type="number" id="cs-min" value="1" />
         <label>Max</label>
         <input type="number" id="cs-max" value="100" />
-        <button class="primary" onclick="deriveClientSide(false)">🧮 Derive</button>
-        <button class="primary" onclick="deriveClientSide(true)">🔗 Derive &amp; compare with on-chain</button>
+        <button class="primary" onclick="deriveClientSide(false)">Derive</button>
+        <button class="primary" onclick="deriveClientSide(true)">Derive &amp; compare with on-chain</button>
         <div class="output" id="cs-output" style="text-align:center;color:#374151">Enter beta output and range</div>
       </div>
     </div>
@@ -385,19 +385,19 @@
 
       // Update button styles
       document.getElementById("btn-testnet").style.cssText =
-        `padding:7px 16px;border-radius:8px;border:1px solid ${isMainnet?"#1e3a5f":"#3b82f6"};background:${isMainnet?"#111827":"#1e40af"};color:${isMainnet?"#94a3b8":"#fff"};font-size:0.82rem;cursor:pointer;font-family:Inter,sans-serif`;
+        `padding:7px 16px;border-radius:8px;border:1px solid ${isMainnet?"#1e3a5f":"#3b82f6"};background:${isMainnet?"#111827":"#1e40af"};color:${isMainnet?"#94a3b8":"#fff"};font-size:0.82rem;cursor:pointer;font-family:'Geist',sans-serif`;
       document.getElementById("btn-mainnet").style.cssText =
-        `padding:7px 16px;border-radius:8px;border:1px solid ${isMainnet?"#dc2626":"#1e3a5f"};background:${isMainnet?"#7f1d1d":"#111827"};color:${isMainnet?"#fca5a5":"#94a3b8"};font-size:0.82rem;cursor:pointer;font-family:Inter,sans-serif`;
+        `padding:7px 16px;border-radius:8px;border:1px solid ${isMainnet?"#dc2626":"#1e3a5f"};background:${isMainnet?"#7f1d1d":"#111827"};color:${isMainnet?"#fca5a5":"#94a3b8"};font-size:0.82rem;cursor:pointer;font-family:'Geist',sans-serif`;
 
       // Update info box
       const contractLine = `<div style="margin-top:6px">Contract: <code style="color:#86efac;font-size:0.78rem">${esc(NETWORK.contract)}</code> · request fee: <span id="fee-display">…</span></div>`;
       document.getElementById("network-info-box").innerHTML = !deployed
-        ? `ℹ️ Stellar VRF V2 is <strong>not deployed on ${isMainnet ? "Mainnet" : "Testnet"} yet</strong>. Select the other network.`
+        ? `Stellar VRF V2 is <strong>not deployed on ${isMainnet ? "Mainnet" : "Testnet"} yet</strong>. Select the other network.`
         : isMainnet
-        ? `🔴 <strong>Stellar Mainnet</strong> — submitting a request spends real XLM (the request fee plus the network fee).
+        ? `<strong>Stellar Mainnet</strong> — submitting a request spends real XLM (the request fee plus the network fee).
            Mainnet transactions are signed <strong>only with the Varial wallet</strong>; this page never accepts a Mainnet secret key.
            Reading proofs and verifying results needs no account.${contractLine}`
-        : `⚠️ Connected to <strong>Stellar Testnet</strong>. Connect Varial (set to Testnet), or use a throwaway Testnet key.
+        : `Connected to <strong>Stellar Testnet</strong>. Connect Varial (set to Testnet), or use a throwaway Testnet key.
            Need a funded testnet account?
            <a class="tx-link" href="https://laboratory.stellar.org/#account-creator?network=test" target="_blank" rel="noopener noreferrer">Create on Stellar Lab ↗</a>${contractLine}
            <div style="margin-top:6px;font-size:0.75rem;color:#94a3b8">Note: Stellar Testnet is periodically reset by SDF. Contract addresses may change after resets, and the Testnet oracle runs on a best-effort basis.</div>`;
@@ -405,7 +405,7 @@
 
       // Update keypair section
       // Secret-key entry is Testnet-only: hide it entirely on Mainnet.
-      document.getElementById("keypair-title").textContent = isMainnet ? "🔑 Connect a signer (Mainnet: Varial only)" : "🔑 Connect a signer";
+      document.getElementById("keypair-title").textContent = isMainnet ? "Connect a signer (Mainnet: Varial only)" : "Connect a signer";
       document.getElementById("testnet-key-form").style.display = isMainnet ? "none" : "block";
       document.getElementById("keypair-hint").innerHTML =
         `<small style="color:#6b7280">Throwaway Testnet keys only — never paste a key holding real funds into any web page. Need one? <a class="tx-link" href="https://laboratory.stellar.org/#account-creator?network=test" target="_blank" rel="noopener noreferrer">Create on Stellar Lab ↗</a></small>`;
@@ -592,7 +592,7 @@
     function setConnected(s) {
       signer = s;
       document.getElementById("connect-status").innerHTML =
-        `✅ Connected to <strong>${isMainnetSelected() ? "🔴 Mainnet" : "Testnet"}</strong> via ${esc(s.kind)}: <span style="color:#86efac">${esc(s.address.slice(0,20))}…</span>`;
+        `Connected to <strong>${isMainnetSelected() ? "Mainnet" : "Testnet"}</strong> via ${esc(s.kind)}: <span style="color:#86efac">${esc(s.address.slice(0,20))}…</span>`;
       const btn = document.getElementById("random-btn");
       if (btn) btn.disabled = false;
       document.getElementById("random-output").textContent = "Ready! Click Generate.";
@@ -601,7 +601,7 @@
       signer = null;
       const btn = document.getElementById("random-btn");
       if (btn) btn.disabled = true;
-      document.getElementById("connect-status").innerHTML = `<span style="color:#fca5a5">❌ ${esc(e.message)}</span>`;
+      document.getElementById("connect-status").innerHTML = `<span style="color:#fca5a5">${esc(e.message)}</span>`;
     }
 
     // Varial: the key never leaves the wallet. Works on Testnet and Mainnet;
@@ -716,7 +716,7 @@
           <div class="result-label">Range [${esc(String(minVal))} – ${esc(String(maxVal))}] — verified on Stellar</div>
           <div style="color:#6b7280;font-size:0.72rem;margin-top:8px">Request ID: #${esc(String(requestId))} | Context: ${esc(ctx)}</div>`;
       } catch(e) {
-        output.innerHTML = `<div style="color:#fca5a5">⚠️ ${esc(e.message)}</div>`;
+        output.innerHTML = `<div style="color:#fca5a5">${esc(e.message)}</div>`;
         addLog("random-log", `Error: ${esc(e.message)}`, "error");
       } finally { btn.disabled = false; }
     };
@@ -774,10 +774,10 @@
               <div class="desc">BLS signature from drand quicknet chain</div></div>
           </div>
           <div style="color:#86efac;font-size:0.78rem;margin-top:12px">
-            ✅ Pairing check e(γ, G2) == e(H(α), PK) verified on-chain by Soroban host
+            Pairing check e(γ, G2) == e(H(α), PK) verified on-chain by Soroban host
           </div>`;
       } catch(e) {
-        result.innerHTML = `<div style="color:#fca5a5;margin-top:12px">❌ ${esc(e.message)}</div>`;
+        result.innerHTML = `<div style="color:#fca5a5;margin-top:12px">${esc(e.message)}</div>`;
       }
     };
 
@@ -792,16 +792,16 @@
           const refunded = await simulate("is_refunded", [nativeToScVal(id, { type: "u64" })]);
           output.innerHTML = refunded
             ? `<div style="color:#fbbf24">↩ Request #${esc(String(id))} was refunded: the oracle did not fulfill it in time. It has no result.</div>`
-            : `<div style="color:#fbbf24">⏳ Request #${esc(String(id))} is not fulfilled (or does not exist)</div>`;
+            : `<div style="color:#fbbf24">Request #${esc(String(id))} is not fulfilled (or does not exist)</div>`;
           return;
         }
-        output.innerHTML = `<div style="color:#86efac;font-size:1rem">✅ Request #${esc(String(id))} is fulfilled</div>
+        output.innerHTML = `<div style="color:#86efac;font-size:1rem">Request #${esc(String(id))} is fulfilled</div>
           <div style="color:#6b7280;font-size:0.78rem;margin-top:8px">
             The BLS12-381 pairing check e(γ, G2) == e(H(α), PK) was verified on-chain at fulfillment time.
             While it is still in contract storage (until cleanup_proof() or TTL archival), the proof can be retrieved with get_proof(${esc(String(id))}); the fulfill transaction keeps it permanently.
           </div>`;
       } catch(e) {
-        output.innerHTML = `<div style="color:#fca5a5">❌ ${esc(e.message)}</div>`;
+        output.innerHTML = `<div style="color:#fca5a5">${esc(e.message)}</div>`;
       }
     };
 
@@ -900,13 +900,13 @@
           const onchain = min + BigInt(onchainRaw);
           const ok = onchain === local;
           html += `<div style="margin-top:12px;color:${ok ? "#86efac" : "#fca5a5"}">
-              ${ok ? "✅ MATCH" : "❌ MISMATCH"} — on-chain derive_random_in_range(${esc(String(requestId))}, ${esc(String(span))}) = ${esc(onchainRaw.toString())}
+              ${ok ? "MATCH" : "MISMATCH"} — on-chain derive_random_in_range(${esc(String(requestId))}, ${esc(String(span))}) = ${esc(onchainRaw.toString())}
               → ${esc(onchain.toString())}
             </div>`;
         }
         output.innerHTML = html;
       } catch(e) {
-        output.innerHTML = `<div style="color:#fca5a5">❌ ${esc(e.message)}</div>`;
+        output.innerHTML = `<div style="color:#fca5a5">${esc(e.message)}</div>`;
       }
     };
 
