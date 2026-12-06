@@ -24,6 +24,9 @@
  *                           fee changes. The
  *                           contract has no upgrade path: its code is fixed.
  *   WASM_PATH               default ../soroban-contract/target/wasm32v1-none/release/soroban_vrf_oracle.wasm
+ *                           (build it with scripts/build_release_wasm.sh, or download CI's artifact)
+ *   WASM_SHA256             the hash CI printed for the commit you deploy. Required on Mainnet:
+ *                           the tool refuses to upload a WASM with another hash.
  *
  * The constructor requires the admin AND the operator to authorize, and
  * refuses admin == operator.
@@ -79,7 +82,7 @@ for (const gone of ["ROTATION_TIMELOCK_LEDGERS", "ADMIN_TIMELOCK_LEDGERS"]) {
   if (process.env[gone]) throw new Error(`${gone} is gone: timelocks are in seconds now (${gone.replace("LEDGERS", "SECS")})`);
 }
 const ROT_TL = Number(process.env.ROTATION_TIMELOCK_SECS ?? "14400");
-if (process.env.UPGRADE_TIMELOCK_LEDGERS) throw new Error("UPGRADE_TIMELOCK_LEDGERS is gone (the contract is immutable); use ADMIN_TIMELOCK_LEDGERS");
+if (process.env.UPGRADE_TIMELOCK_LEDGERS) throw new Error("UPGRADE_TIMELOCK_LEDGERS is gone (the contract is immutable); use ADMIN_TIMELOCK_SECS");
 const ADM_TL = Number(process.env.ADMIN_TIMELOCK_SECS ?? "43200");
 // The contract enforces these too; failing here saves a wasted upload.
 if (!(OFFSET >= 4 && OFFSET <= 200)) throw new Error("ROUND_OFFSET must be between 4 and 200 drand rounds");
@@ -100,7 +103,26 @@ console.log(`  BLS pk    : ${ORACLE_BLS_PK.toString("hex").slice(0, 32)}…`);
 console.log(`  Fee       : ${FEE} stroops (native XLM SAC ${CFG.xlmSac}); maximum ever ${MAX_FEE} stroops`);
 console.log(`  Offset    : ${OFFSET} rounds; timelocks rotation ${ROT_TL / 3600} h / admin ${ADM_TL / 3600} h`);
 console.log(`  WASM      : ${WASM_PATH}`);
-console.log(`  WASM hash : ${wasmHash.toString("hex")}  (compare with the CI build)`);
+console.log(`  WASM hash : ${wasmHash.toString("hex")}`);
+{
+  const expected = (process.env.WASM_SHA256 ?? "").trim().toLowerCase();
+  if (NET === "mainnet" && !expected) {
+    throw new Error(
+      "WASM_SHA256 is required on Mainnet: set it to the hash printed by the CI job " +
+        '"Release WASM build" for the commit you deploy',
+    );
+  }
+  if (expected) {
+    if (!/^[0-9a-f]{64}$/.test(expected)) throw new Error("WASM_SHA256 must be 64 hex characters");
+    if (expected !== wasmHash.toString("hex")) {
+      throw new Error(
+        `the WASM at WASM_PATH has hash ${wasmHash.toString("hex")}, not WASM_SHA256 (${expected}). ` +
+          "Build it with scripts/build_release_wasm.sh or download CI's artifact; nothing was sent.",
+      );
+    }
+    console.log("  WASM hash matches WASM_SHA256");
+  }
+}
 
 // 1. Upload the WASM (any account may; the operator pays).
 {

@@ -17,3 +17,27 @@ e16880addbfaca071b51cf712c1cbf8e139f0af1:oracle-worker/src/vrf.test.ts:generic-a
 # generic-api-key because they follow the words "previous keys" / "current keys".
 b3005ea90518237c4ba7772ab5573c280898c8af:docs/SECURITY_REVIEW_V2.md:generic-api-key:499
 b3005ea90518237c4ba7772ab5573c280898c8af:docs/SECURITY_REVIEW_V2.md:generic-api-key:500
+
+# Findings of a whole-history scan (a manually started run scans every commit;
+# a push or pull-request run scans only the new ones). All are in old V1-era
+# commits and none is a secret:
+# - c9afa9d8…6721 is the public example key of RFC 9381 (ECVRF test vector),
+#   used by the first prototype "so anyone can reproduce each proof";
+# - "super-secret-key" is a placeholder in a curl example;
+# - CDLZFC3S…CYSC is the public Testnet XLM token contract address;
+# - a sentence about a compromised operator key in the security model.
+0c1e96f0fb637e11183c5553447c78c7f5871cae:soroban-contract/deploy.mjs:generic-api-key:56
+38406d64b27762a65993471fa5b1d015f3b6de96:artifacts/api-server/test/drand.integration.test.ts:generic-api-key:8
+38406d64b27762a65993471fa5b1d015f3b6de96:artifacts/api-server/test/vrf_signer_poc.test.ts:generic-api-key:8
+38406d64b27762a65993471fa5b1d015f3b6de96:docs/VRF_SIGNER_POC.md:curl-auth-header:112
+38406d64b27762a65993471fa5b1d015f3b6de96:docs/VRF_SIGNER_POC.md:curl-auth-header:127
+3a94ea8f05320db5b5fe607c08b388d320aaed32:artifacts/api-server/src/lib/vrfCrypto.ts:generic-api-key:24
+48580d5247c8ca01389ef171e1946fc754059a16:TECH_ARCH.md:generic-api-key:61
+48580d5247c8ca01389ef171e1946fc754059a16:TECH_ARCH.md:generic-api-key:62
+78368fb10eb23b1829d093de95d5b45b46092a81:TECH_ARCH.md:generic-api-key:61
+78368fb10eb23b1829d093de95d5b45b46092a81:TECH_ARCH.md:generic-api-key:62
+cc8846f2b8e27f2913984c1acf3ee94126852db3:artifacts/api-server/test/drand.integration.test.ts:generic-api-key:8
+cc8846f2b8e27f2913984c1acf3ee94126852db3:artifacts/api-server/test/vrf_signer_poc.test.ts:generic-api-key:8
+cc8846f2b8e27f2913984c1acf3ee94126852db3:docs/VRF_SIGNER_POC.md:curl-auth-header:112
+cc8846f2b8e27f2913984c1acf3ee94126852db3:docs/VRF_SIGNER_POC.md:curl-auth-header:127
+eadda0d9b7256be1d719322c900a4e3fdee0ab27:docs/V2_SECURITY_MODEL.md:generic-api-key:78
