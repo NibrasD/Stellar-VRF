@@ -546,8 +546,32 @@ intended for Mainnet.
 | Fee change proposed (two signers) | `4ac13d8f4c1e724a066d5393aee5cab3d53c94423723099e73ab0ed4b544ecd5`; `execute_after` = proposal time + 43 200 s exactly; execute before it refused (#1072) |
 | Monitor | reports both proposals with the time left and the UTC time they become executable |
 
-Executing the rotation and the fee change on this deployment is scheduled for
-when their timelocks end; the results are appended here.
+Key rotation executed on this deployment after its 4 h timelock (2026-12-06):
+
+| Check | Result |
+|---|---|
+| Request made before the rotation (worker stopped) | `3260365770147254588`, bound to epoch 1 |
+| Execute the rotation with one signer | rejected (`tx_bad_auth`) |
+| Execute with two signers | `b01036d7745eb89fb74d5648c6994f6ac03c7361e2ee09044e6a4f3f46ebdebf`; epoch 2 active |
+| Worker started with the epoch-2 operator and the epoch-1 operator as its predecessor | the epoch-1 request was fulfilled by the epoch-1 operator: `21c03e6ec6b069a139a2bf515b3077cf1f5525580ffe59f654870f3276d4a519` |
+| Request made after the rotation | `9475490499846462177`, bound to epoch 2; fulfilled by the epoch-2 operator after 15.0 s: `931e6a1480bf32f6a2aeaff415d7b7fe1ef9ecd222599d3f102bd6b98547b7b7` |
+| Worker log | no error |
+
+Fee change executed on this deployment after its 12 h timelock (2026-12-06):
+
+| Check | Result |
+|---|---|
+| Request made before the change (worker stopped) | `4694301129102900216`; `fee()` = 2 000 000, `request_fee` = 2 000 000 |
+| Execute the fee change with one signer | rejected (`tx_bad_auth`) |
+| Execute with two signers | `ae322665feceff131e216fb93c95d485785c413f4450701f1a7001dae2f443d4`; `fee()` = 3 000 000 |
+| Request made after the change | `6430599622408020553`; `request_fee` = 3 000 000, while the earlier request still shows 2 000 000 |
+| Worker started; both fulfilled | `0db50b2cfef3b0673a87faaccc71612c36d82265ccd99744195438bf6751f573` (old fee) and `d32bb72c5c640c19fba599faea6ebe02cdd36acce7767047de6cdd654d0e524b` (new fee) |
+| Operator balance | rose by exactly 0.5 XLM (0.2 + 0.3; the network fees were paid by channel accounts); `request_fee` of both is cleared |
+
+The request ids equal those of the same test on the earlier deployment: an id
+is derived from the requester and its request count in that contract, not from
+the contract's address, so ids are unique only within one contract (the same
+account made the same number of requests in both tests).
 
 ## What would still be worth an outside look
 
