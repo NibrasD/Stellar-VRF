@@ -189,10 +189,10 @@
     <div class="card" style="margin-bottom:24px">
       <h2 id="keypair-title">🔑 Connect a signer</h2>
       <p style="margin-bottom:10px">Only needed to <em>submit</em> a request. Proof Explorer, Verify and Derivation work without any account.</p>
-      <button type="button" class="primary" id="freighter-btn" onclick="connectFreighter()">🦊 Connect Freighter wallet</button>
+      <button type="button" class="primary" id="freighter-btn" onclick="connectFreighter()">🔐 Connect Varial wallet</button>
       <div style="margin-top:6px">
         <small style="color:#6b7280">Recommended. Your key stays in the wallet; you approve every transaction there.
-          <a class="tx-link" href="https://www.freighter.app/" target="_blank" rel="noopener noreferrer">Get Freighter ↗</a></small>
+          <a class="tx-link" href="https://varialwallet.com/" target="_blank" rel="noopener noreferrer">Get Varial ↗</a></small>
       </div>
       <!-- Secret-key entry exists ONLY for Testnet throwaway accounts. It is
            hidden and refused in code on Mainnet. -->
@@ -278,7 +278,7 @@
        window.StellarSdk. (Dynamic import() of a UMD file returns an empty module
        and breaks everything.) -->
   <script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17.4.0/dist/stellar-sdk.min.js" integrity="sha384-XFLlFedMV0w1RG+x1e/VrR49BGtuDQzvn5/guUY+sDYOP/+yiKIVgBn8OuTH/eye" crossorigin="anonymous"></script>
-  <!-- Freighter wallet API (UMD, exposes window.freighterApi). Pinned + SRI. -->
+  <!-- Varial (formerly Freighter) wallet API, still published as @stellar/freighter-api (UMD, exposes window.freighterApi). Pinned + SRI. -->
   <script src="https://cdn.jsdelivr.net/npm/@stellar/freighter-api@6.0.1/build/index.min.js" integrity="sha384-PBwq0JVfqy16Z6jvKJPx93jpStXbwF2oWvsRTODkvE/3hOX5zmLvAuMiKgAaxe2b" crossorigin="anonymous"></script>
     <script>
     function esc(s){const d=document.createElement('div');d.textContent=s;return d.innerHTML;}
@@ -395,9 +395,9 @@
         ? `ℹ️ Stellar VRF V2 is <strong>not deployed on ${isMainnet ? "Mainnet" : "Testnet"} yet</strong>. Select the other network.`
         : isMainnet
         ? `🔴 <strong>Stellar Mainnet</strong> — submitting a request spends real XLM (the request fee plus the network fee).
-           Mainnet transactions are signed <strong>only with the Freighter wallet</strong>; this page never accepts a Mainnet secret key.
+           Mainnet transactions are signed <strong>only with the Varial wallet</strong>; this page never accepts a Mainnet secret key.
            Reading proofs and verifying results needs no account.${contractLine}`
-        : `⚠️ Connected to <strong>Stellar Testnet</strong>. Connect Freighter (set to Testnet), or use a throwaway Testnet key.
+        : `⚠️ Connected to <strong>Stellar Testnet</strong>. Connect Varial (set to Testnet), or use a throwaway Testnet key.
            Need a funded testnet account?
            <a class="tx-link" href="https://laboratory.stellar.org/#account-creator?network=test" target="_blank" rel="noopener noreferrer">Create on Stellar Lab ↗</a>${contractLine}
            <div style="margin-top:6px;font-size:0.75rem;color:#94a3b8">Note: Stellar Testnet is periodically reset by SDF. Contract addresses may change after resets, and the Testnet oracle runs on a best-effort basis.</div>`;
@@ -405,7 +405,7 @@
 
       // Update keypair section
       // Secret-key entry is Testnet-only: hide it entirely on Mainnet.
-      document.getElementById("keypair-title").textContent = isMainnet ? "🔑 Connect a signer (Mainnet: Freighter only)" : "🔑 Connect a signer";
+      document.getElementById("keypair-title").textContent = isMainnet ? "🔑 Connect a signer (Mainnet: Varial only)" : "🔑 Connect a signer";
       document.getElementById("testnet-key-form").style.display = isMainnet ? "none" : "block";
       document.getElementById("keypair-hint").innerHTML =
         `<small style="color:#6b7280">Throwaway Testnet keys only — never paste a key holding real funds into any web page. Need one? <a class="tx-link" href="https://laboratory.stellar.org/#account-creator?network=test" target="_blank" rel="noopener noreferrer">Create on Stellar Lab ↗</a></small>`;
@@ -426,7 +426,7 @@
 
     let server = null;
     // The active signer: { kind, address, sign(tx) -> signed tx }. Either a
-    // Freighter wallet (any network) or a local Testnet-only throwaway Keypair.
+    // Varial wallet (any network) or a local Testnet-only throwaway Keypair.
     let signer = null;
     const isMainnetSelected = () => NETWORK === NETWORKS.mainnet;
 
@@ -525,7 +525,7 @@
       const sim = await server.simulateTransaction(tx);
       if (rpc.Api.isSimulationError(sim)) throw new Error(explainError(sim.error));
 
-      if (signer.kind === "Freighter") addLog(logId, "Approve the transaction in Freighter…", "info");
+      if (signer.kind === "Varial") addLog(logId, "Approve the transaction in Varial…", "info");
       const prepared = await signer.sign(rpc.assembleTransaction(tx, sim).build());
       const sent = await server.sendTransaction(prepared);
       if (sent.status === "ERROR") throw new Error(JSON.stringify(sent.errorResult));
@@ -564,24 +564,24 @@
       document.getElementById("connect-status").innerHTML = `<span style="color:#fca5a5">❌ ${esc(e.message)}</span>`;
     }
 
-    // Freighter: the key never leaves the wallet. Works on Testnet and Mainnet;
+    // Varial: the key never leaves the wallet. Works on Testnet and Mainnet;
     // the wallet must be set to the same network as the page.
     window.connectFreighter = async function() {
       try {
         const fa = window.freighterApi;
-        if (!fa) throw new Error("Freighter API failed to load.");
+        if (!fa) throw new Error("Varial API failed to load.");
         const conn = await fa.isConnected();
-        if (!conn || !conn.isConnected) throw new Error("Freighter extension not detected. Install it from freighter.app and reload.");
+        if (!conn || !conn.isConnected) throw new Error("Varial extension not detected. Install it from varialwallet.com and reload.");
         const access = await fa.requestAccess();
         if (access.error) throw new Error(access.error.message || String(access.error));
         const net = await fa.getNetworkDetails();
         if (net.error) throw new Error(net.error.message || String(net.error));
         if (net.networkPassphrase !== NETWORK.passphrase)
-          throw new Error(`Freighter is set to "${net.network}". Switch Freighter to ${isMainnetSelected() ? "Mainnet" : "Testnet"} to match this page.`);
+          throw new Error(`Varial is set to "${net.network}". Switch Varial to ${isMainnetSelected() ? "Mainnet" : "Testnet"} to match this page.`);
         const address = access.address;
         await ensureServer().getAccount(address);   // must exist / be funded
         setConnected({
-          kind: "Freighter",
+          kind: "Varial",
           address,
           async sign(tx) {
             const res = await fa.signTransaction(tx.toXDR(), { networkPassphrase: NETWORK.passphrase, address });
@@ -597,7 +597,7 @@
       const input = document.getElementById("secret-key");
       const secret = input.value.trim();
       try {
-        if (isMainnetSelected()) throw new Error("Secret keys are not accepted on Mainnet. Use the Freighter wallet.");
+        if (isMainnetSelected()) throw new Error("Secret keys are not accepted on Mainnet. Use the Varial wallet.");
         const kp = Keypair.fromSecret(secret);
         input.value = "";                            // don't leave it in the DOM
         await ensureServer().getAccount(kp.publicKey());
