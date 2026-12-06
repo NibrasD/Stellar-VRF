@@ -818,6 +818,43 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
       return sim.result?.retval ? scValToNative(sim.result.retval) : null;
     }
 
+    // Stellar keeps (2 + subentries + sponsoring - sponsored) x base reserve
+    // locked in every account. The network charges the transaction's maximum
+    // fee before the contract runs, and request() then moves the request fee.
+    // If what is left would fall below that minimum, the transaction fails
+    // on-chain and still costs its fee, even though simulation passed (it does
+    // not deduct the fee). So check the balance before asking for a signature.
+    const BASE_RESERVE_STROOPS = 5000000n; // 0.5 XLM on Mainnet and Testnet
+    const fmtXlm = (s) => (Number(s) / 1e7).toFixed(7).replace(/\.?0+$/, "");
+    async function assertAffordable(address, txFeeStroops, extraStroops) {
+      const f = (o, k) => (o != null && typeof o[k] === "function" ? o[k]() : o?.[k]);
+      const entry = await ensureServer().getAccountEntry(address);
+      const balance = BigInt(f(entry, "balance"));
+      const sub = BigInt(f(entry, "numSubEntries") ?? 0);
+      let sponsoring = 0n, sponsored = 0n, selling = 0n;
+      try {
+        const v1 = f(f(entry, "ext"), "v1");
+        if (v1) {
+          selling = BigInt(f(f(v1, "liabilities"), "selling") ?? 0);
+          const v2 = f(f(v1, "ext"), "v2");
+          if (v2) {
+            sponsoring = BigInt(f(v2, "numSponsoring") ?? 0);
+            sponsored = BigInt(f(v2, "numSponsored") ?? 0);
+          }
+        }
+      } catch { /* no extension: no liabilities or sponsorships */ }
+      const minBalance = (2n + sub + sponsoring - sponsored) * BASE_RESERVE_STROOPS;
+      const need = minBalance + selling + BigInt(txFeeStroops) + BigInt(extraStroops);
+      if (balance < need) {
+        throw new Error(
+          `Not enough XLM. This account has ${fmtXlm(balance)} XLM and needs at least ${fmtXlm(need)} XLM: ` +
+          `${fmtXlm(minBalance)} XLM that Stellar keeps locked as the minimum balance, up to ${fmtXlm(txFeeStroops)} XLM network fee` +
+          (extraStroops ? ` and the ${fmtXlm(extraStroops)} XLM request fee` : "") +
+          `. Add at least ${fmtXlm(need - balance)} XLM and try again. Nothing was sent.`
+        );
+      }
+    }
+
     async function submitTx(fnName, args) {
       if (!NETWORK.contract) throw new Error("Stellar VRF V2 is not deployed on this network yet.");
       const account = await ensureServer().getAccount(signer.address);
@@ -826,7 +863,10 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
         .setTimeout(120).build();
       const sim = await server.simulateTransaction(tx);
       if (rpc.Api.isSimulationError(sim)) throw new Error(explainError(sim.error));
-      const prepared = await signer.sign(rpc.assembleTransaction(tx, sim).build());
+      const assembled = rpc.assembleTransaction(tx, sim).build();
+      const requestFee = fnName.startsWith("request") ? BigInt((await simulate("fee", []))[1]) : 0n;
+      await assertAffordable(signer.address, assembled.fee, requestFee);
+      const prepared = await signer.sign(assembled);
       const sent = await server.sendTransaction(prepared);
       if (sent.status === "ERROR") throw new Error(JSON.stringify(sent.errorResult));
       for (let i = 0; i < 60; i++) {
