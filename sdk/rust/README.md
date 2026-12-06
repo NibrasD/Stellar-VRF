@@ -194,9 +194,9 @@ https://api.drand.sh/52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c8
 ## Related
 
 - JavaScript/TypeScript SDK: [`stellar-vrf-sdk` on npm](https://www.npmjs.com/package/stellar-vrf-sdk)
-- [Interactive Playground](https://nibrasd.github.io/Stellar-VRF/playground/)
-- [Live Dashboard](https://nibrasd.github.io/Stellar-VRF/dashboard/)
-- [Integration Guide](https://nibrasd.github.io/Stellar-VRF/example-dapp/)
+- [Interactive Playground](https://stellarvrf.dev/playground/)
+- [Live Dashboard](https://stellarvrf.dev/dashboard/)
+- [Integration Guide](https://stellarvrf.dev/example-dapp/)
 - [Repository](https://github.com/NibrasD/Stellar-VRF)
 
 ## License

@@ -65,3 +65,7 @@ jobs:
           publish_dir: ./_site
           publish_branch: gh-pages
           force_orphan: true
+          # Custom domain. force_orphan rewrites the branch on every run, so the
+          # CNAME file must be written here, or each deploy would drop the domain
+          # that Settings -> Pages added.
+          cname: stellarvrf.dev
