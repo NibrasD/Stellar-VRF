@@ -11,8 +11,8 @@ extern crate std;
 use crate::testkeys::{TEST_G2_TIMES_2, TEST_G2_TIMES_3};
 use crate::{
     BlsVrfProof, DataKey, EpochStatus, Error, VRFOracleContract, VRFOracleContractClient,
-    BLS12_381_G2_GENERATOR, EXPIRY_ROUNDS, MIN_ADMIN_TIMELOCK_LEDGERS,
-    MIN_ROTATION_TIMELOCK_LEDGERS, POP_BLS_DST, TIMEOUT_ROUNDS, VRF_DST,
+    BLS12_381_G2_GENERATOR, EXPIRY_ROUNDS, MIN_ADMIN_TIMELOCK_SECS, MIN_ROTATION_TIMELOCK_SECS,
+    POP_BLS_DST, TIMEOUT_ROUNDS, VRF_DST,
 };
 use soroban_sdk::crypto::bls12_381::{Bls12381Fr, Bls12381G2Affine};
 use soroban_sdk::testutils::storage::Persistent as _;
@@ -73,8 +73,8 @@ fn setup_with_fee(fee: i128) -> T {
             &OFFSET,
             &token,
             &fee,
-            &MIN_ROTATION_TIMELOCK_LEDGERS,
-            &MIN_ADMIN_TIMELOCK_LEDGERS,
+            &MIN_ROTATION_TIMELOCK_SECS,
+            &MIN_ADMIN_TIMELOCK_SECS,
             &MAX_FEE,
         ),
     );
@@ -196,7 +196,7 @@ fn rotate_to_e2(t: &T) -> Address {
     let sig = pop(t, 2, &E2_SK, &E2_PK);
     t.client
         .propose_key_rotation(&BytesN::from_array(&t.env, &E2_PK), &op2, &sig);
-    advance_ledgers(&t.env, MIN_ROTATION_TIMELOCK_LEDGERS);
+    advance_time(&t.env, MIN_ROTATION_TIMELOCK_SECS);
     t.client.execute_key_rotation();
     op2
 }
@@ -204,6 +204,13 @@ fn rotate_to_e2(t: &T) -> Address {
 fn advance_ledgers(env: &Env, n: u32) {
     let seq = env.ledger().sequence();
     env.ledger().set_sequence_number(seq + n);
+}
+
+/// Let `secs` seconds of ledger close time pass (timelocks are time-based).
+/// The ledger number moves too, at 5 s per ledger.
+fn advance_time(env: &Env, secs: u64) {
+    env.ledger().set_timestamp(env.ledger().timestamp() + secs);
+    advance_ledgers(env, (secs / 5) as u32);
 }
 
 /// Data of the last event emitted by the VRF contract.
@@ -311,8 +318,8 @@ fn try_construct(
     oracle_pk: [u8; 192],
     drand_pk: [u8; 192],
     offset: u32,
-    rot: u32,
-    adm: u32,
+    rot: u64,
+    adm: u64,
 ) {
     let env = Env::default();
     env.mock_all_auths();
@@ -341,8 +348,8 @@ fn try_construct(
     );
 }
 
-const ROT: u32 = MIN_ROTATION_TIMELOCK_LEDGERS;
-const ADM: u32 = MIN_ADMIN_TIMELOCK_LEDGERS;
+const ROT: u64 = MIN_ROTATION_TIMELOCK_SECS;
+const ADM: u64 = MIN_ADMIN_TIMELOCK_SECS;
 
 #[test]
 #[should_panic(expected = "Error(Contract, #1002)")] // AdminIsOperator
@@ -779,8 +786,8 @@ fn test_proof_for_another_deployment_rejected() {
             &OFFSET,
             &t.token,
             &0i128,
-            &MIN_ROTATION_TIMELOCK_LEDGERS,
-            &MIN_ADMIN_TIMELOCK_LEDGERS,
+            &MIN_ROTATION_TIMELOCK_SECS,
+            &MIN_ADMIN_TIMELOCK_SECS,
             &MAX_FEE,
         ),
     );
@@ -806,7 +813,7 @@ fn test_rotation_cannot_make_operator_equal_admin_after_admin_transfer() {
         .propose_key_rotation(&BytesN::from_array(&t.env, &E2_PK), &x, &sig);
     // ...then the admin role is transferred to X...
     t.client.propose_admin_transfer(&x);
-    advance_ledgers(&t.env, MIN_ADMIN_TIMELOCK_LEDGERS);
+    advance_time(&t.env, MIN_ADMIN_TIMELOCK_SECS);
     t.client.execute_admin_transfer();
     assert_eq!(t.client.admin(), x);
     // ...so executing the rotation would make admin == operator. Refused.
@@ -1031,9 +1038,20 @@ fn test_emergency_refund_on_active_epoch_rejected() {
 fn test_rotation_keeps_pending_requests_on_their_epoch() {
     let t = setup();
     let r = requester(&t);
-    // Request #1 is bound to epoch 1 before the rotation.
+    // The rotation is proposed one timelock before the moment of the requests.
+    let now = t.env.ledger().timestamp();
+    t.env
+        .ledger()
+        .set_timestamp(now - MIN_ROTATION_TIMELOCK_SECS);
+    let op2 = Address::generate(&t.env);
+    let sig = pop(&t, 2, &E2_SK, &E2_PK);
+    t.client
+        .propose_key_rotation(&BytesN::from_array(&t.env, &E2_PK), &op2, &sig);
+    t.env.ledger().set_timestamp(now);
+    // Request #1 is made just before the rotation executes: bound to epoch 1.
     let id1 = t.client.request(&ctx(&t.env), &r);
-    let op2 = rotate_to_e2(&t);
+    assert_eq!(t.client.request_epoch(&id1), 1);
+    t.client.execute_key_rotation();
     assert_eq!(t.client.current_epoch_id(), 2);
     assert_eq!(t.client.epoch_status(&1), EpochStatus::Superseded);
     assert_eq!(t.client.oracle_address(), op2);
@@ -1087,7 +1105,7 @@ fn test_rotation_before_timelock_rejected() {
         &Address::generate(&t.env),
         &sig,
     );
-    advance_ledgers(&t.env, MIN_ROTATION_TIMELOCK_LEDGERS - 1);
+    advance_time(&t.env, MIN_ROTATION_TIMELOCK_SECS - 1);
     t.client.execute_key_rotation();
 }
 
@@ -1120,8 +1138,8 @@ fn test_rotation_pop_from_other_contract_rejected() {
             &OFFSET,
             &t.token,
             &0i128,
-            &MIN_ROTATION_TIMELOCK_LEDGERS,
-            &MIN_ADMIN_TIMELOCK_LEDGERS,
+            &MIN_ROTATION_TIMELOCK_SECS,
+            &MIN_ADMIN_TIMELOCK_SECS,
             &MAX_FEE,
         ),
     );
@@ -1199,7 +1217,7 @@ fn test_admin_functions_need_the_stored_admins_authorization() {
     t.client.propose_key_rotation(&pk, &new_operator, &sig);
     t.client.propose_fee_change(&NEW_FEE);
     t.client.propose_admin_transfer(&Address::generate(&t.env));
-    advance_ledgers(&t.env, MIN_ADMIN_TIMELOCK_LEDGERS);
+    advance_time(&t.env, MIN_ADMIN_TIMELOCK_SECS);
     t.env.set_auths(&[]);
     assert!(t.client.try_execute_key_rotation().is_err());
     assert!(t.client.try_cancel_key_rotation().is_err());
@@ -1284,7 +1302,7 @@ fn test_many_rotations_with_abandoned_requests() {
             &Address::generate(&t.env),
             &sig,
         );
-        advance_ledgers(&t.env, MIN_ROTATION_TIMELOCK_LEDGERS);
+        advance_time(&t.env, MIN_ROTATION_TIMELOCK_SECS);
         t.client.execute_key_rotation();
         assert_eq!(t.client.current_epoch_id(), epoch_id);
     }
@@ -1300,7 +1318,7 @@ fn test_revoking_the_active_epoch_keeps_a_pending_rotation() {
         &sig,
     );
     // Half-way through the timelock the active epoch's key is found compromised.
-    advance_ledgers(&t.env, MIN_ROTATION_TIMELOCK_LEDGERS / 2);
+    advance_time(&t.env, MIN_ROTATION_TIMELOCK_SECS / 2);
     t.client.revoke_epoch(&1);
     assert!(t.client.try_revoke_epoch(&1).is_err());
     assert!(t.client.try_request(&ctx(&t.env), &requester(&t)).is_err());
@@ -1309,7 +1327,7 @@ fn test_revoking_the_active_epoch_keeps_a_pending_rotation() {
     // when ITS timelock ends, not a full timelock after the revocation.
     assert_eq!(t.client.pending_rotation().unwrap().new_epoch_id, 2);
     assert!(t.client.try_execute_key_rotation().is_err());
-    advance_ledgers(&t.env, MIN_ROTATION_TIMELOCK_LEDGERS / 2);
+    advance_time(&t.env, MIN_ROTATION_TIMELOCK_SECS / 2);
     t.client.execute_key_rotation();
     assert_eq!(t.client.epoch_status(&1), EpochStatus::Revoked);
     assert_eq!(t.client.current_epoch_id(), 2);
@@ -1335,7 +1353,7 @@ fn test_pending_rotation_can_be_cancelled_after_a_revocation() {
         &Address::generate(&t.env),
         &sig,
     );
-    advance_ledgers(&t.env, MIN_ROTATION_TIMELOCK_LEDGERS);
+    advance_time(&t.env, MIN_ROTATION_TIMELOCK_SECS);
     t.client.execute_key_rotation();
     assert_eq!(t.client.epoch_status(&1), EpochStatus::Revoked);
     assert_eq!(t.client.current_epoch_id(), 3);
@@ -1352,7 +1370,7 @@ fn test_admin_transfer_after_timelock() {
     let new_admin = Address::generate(&t.env);
     t.client.propose_admin_transfer(&new_admin);
     assert!(t.client.try_execute_admin_transfer().is_err());
-    advance_ledgers(&t.env, MIN_ADMIN_TIMELOCK_LEDGERS);
+    advance_time(&t.env, MIN_ADMIN_TIMELOCK_SECS);
     t.client.execute_admin_transfer();
     assert_eq!(t.client.admin(), new_admin);
 }
@@ -1671,21 +1689,26 @@ fn test_fee_change_applies_only_to_later_requests() {
     let r = funded_requester(&t);
     let start = balance(&t, &r);
 
-    // Request #1 is made at the old fee, before the change executes.
-    let id1 = t.client.request(&ctx(&t.env), &r);
-    assert_eq!(t.client.request_fee(&id1), Some(FEE));
-
+    // The change is proposed one timelock before the moment of the requests.
+    let now = t.env.ledger().timestamp();
+    t.env.ledger().set_timestamp(now - MIN_ADMIN_TIMELOCK_SECS);
     t.client.propose_fee_change(&NEW_FEE);
     assert_eq!(
         t.client.fee().1,
         FEE,
         "a proposal changes nothing until executed"
     );
-    assert_eq!(
-        t.client.pending_fee_change().unwrap().new_fee_amount,
-        NEW_FEE
-    );
-    advance_ledgers(&t.env, MIN_ADMIN_TIMELOCK_LEDGERS);
+    let pending = t.client.pending_fee_change().unwrap();
+    assert_eq!(pending.new_fee_amount, NEW_FEE);
+    assert_eq!(pending.execute_after, now);
+    // One second early is too early.
+    t.env.ledger().set_timestamp(now - 1);
+    assert!(t.client.try_execute_fee_change().is_err());
+    t.env.ledger().set_timestamp(now);
+
+    // Request #1 is made at the old fee, just before the change executes.
+    let id1 = t.client.request(&ctx(&t.env), &r);
+    assert_eq!(t.client.request_fee(&id1), Some(FEE));
     t.client.execute_fee_change();
     assert_eq!(t.client.fee().1, NEW_FEE);
     assert!(t.client.pending_fee_change().is_none());
@@ -1710,6 +1733,52 @@ fn test_fee_change_applies_only_to_later_requests() {
     assert_eq!(balance(&t, &t.client.address), 0, "nothing is left behind");
 }
 
+/// A timelock is time, not a number of ledgers: however many ledgers close,
+/// nothing is executable before the time has passed, and once it has passed
+/// no number of ledgers is needed.
+#[test]
+fn test_timelocks_count_time_not_ledgers() {
+    let t = setup_with_fee(FEE);
+    let sig = pop(&t, 2, &E2_SK, &E2_PK);
+    t.client.propose_key_rotation(
+        &BytesN::from_array(&t.env, &E2_PK),
+        &Address::generate(&t.env),
+        &sig,
+    );
+    t.client.propose_fee_change(&NEW_FEE);
+    t.client.propose_admin_transfer(&Address::generate(&t.env));
+
+    // A fast network: a million ledgers close in one hour.
+    advance_ledgers(&t.env, 1_000_000);
+    t.env
+        .ledger()
+        .set_timestamp(t.env.ledger().timestamp() + 3_600);
+    assert_eq!(
+        t.client.try_execute_key_rotation(),
+        Err(Ok(code(Error::TimelockNotElapsed)))
+    );
+    assert_eq!(
+        t.client.try_execute_fee_change(),
+        Err(Ok(code(Error::TimelockNotElapsed)))
+    );
+    assert_eq!(
+        t.client.try_execute_admin_transfer(),
+        Err(Ok(code(Error::TimelockNotElapsed)))
+    );
+
+    // A stalled network: the time passes while a single ledger closes.
+    let seq = t.env.ledger().sequence();
+    t.env
+        .ledger()
+        .set_timestamp(t.env.ledger().timestamp() + MIN_ADMIN_TIMELOCK_SECS);
+    t.env.ledger().set_sequence_number(seq + 1);
+    t.client.execute_key_rotation();
+    t.client.execute_fee_change();
+    t.client.execute_admin_transfer();
+    assert_eq!(t.client.current_epoch_id(), 2);
+    assert_eq!(t.client.fee().1, NEW_FEE);
+}
+
 #[test]
 fn test_fee_change_cannot_touch_an_open_request_even_when_lowered_to_zero() {
     let t = setup_with_fee(FEE);
@@ -1717,7 +1786,7 @@ fn test_fee_change_cannot_touch_an_open_request_even_when_lowered_to_zero() {
     let start = balance(&t, &r);
     let id = t.client.request(&ctx(&t.env), &r);
     t.client.propose_fee_change(&0);
-    advance_ledgers(&t.env, MIN_ADMIN_TIMELOCK_LEDGERS);
+    advance_time(&t.env, MIN_ADMIN_TIMELOCK_SECS);
     t.client.execute_fee_change();
     t.env
         .ledger()
@@ -1749,7 +1818,7 @@ fn test_fee_change_rules() {
         Err(Ok(code(Error::FeeChangePending)))
     );
     // Not before the timelock.
-    advance_ledgers(&t.env, MIN_ADMIN_TIMELOCK_LEDGERS - 1);
+    advance_time(&t.env, MIN_ADMIN_TIMELOCK_SECS - 1);
     assert_eq!(
         t.client.try_execute_fee_change(),
         Err(Ok(code(Error::TimelockNotElapsed)))
@@ -1782,7 +1851,7 @@ fn test_init_rejects_rotation_timelock_above_max() {
         E1_PK,
         FIX_DRAND_PK,
         OFFSET,
-        crate::MAX_TIMELOCK_LEDGERS + 1,
+        crate::MAX_TIMELOCK_SECS + 1,
         ADM,
     );
 }
@@ -1796,7 +1865,7 @@ fn test_init_rejects_admin_timelock_above_max() {
         FIX_DRAND_PK,
         OFFSET,
         ROT,
-        crate::MAX_TIMELOCK_LEDGERS + 1,
+        crate::MAX_TIMELOCK_SECS + 1,
     );
 }
 

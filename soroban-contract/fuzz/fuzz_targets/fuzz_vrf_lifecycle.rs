@@ -41,8 +41,8 @@ fuzz_target!(|data: &[u8]| {
             &round_offset,
             &fee_token,
             &fee_amount,
-            &2_880u32,
-            &8_640u32,
+            &14_400u64,
+            &43_200u64,
             &20_000_000i128,
         ),
     );

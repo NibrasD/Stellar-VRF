@@ -124,7 +124,7 @@ console.log("Random roll:", roll);
 | `getRequestEpoch(requestId)` | `Promise<number>` | The key epoch the request is bound to |
 | `getFee()` | `Promise<{ token, amount }>` | The fee a new request pays |
 | `getMaxFee()` | `Promise<bigint>` | The highest fee the admin can ever set |
-| `pendingFeeChange()` | `Promise<{ newFeeAmount, executeAfterLedger } \| null>` | A proposed fee change that has not taken effect yet |
+| `pendingFeeChange()` | `Promise<{ newFeeAmount, executeAfter: Date } \| null>` | A proposed fee change that has not taken effect yet |
 
 > ⚠ **Domains must be committed before fulfillment.** `deriveRangeForDomain` /
 > `deriveRangeForDomainFromBeta` work after the result is public, so a domain chosen

@@ -17,8 +17,9 @@
  *                           20000000 = 2 XLM). Fixed for the life of the
  *                           contract: choose it with care.
  *   ROUND_OFFSET            default 4 (contract minimum).
- *   ROTATION_TIMELOCK_LEDGERS / ADMIN_TIMELOCK_LEDGERS
- *                           defaults 2880 (~4 h) / 8640 (~12 h), the minimums.
+ *   ROTATION_TIMELOCK_SECS / ADMIN_TIMELOCK_SECS
+ *                           in seconds; defaults 14400 (4 h) / 43200 (12 h),
+ *                           the minimums. Maximum 2592000 (30 days).
  *                           The admin timelock applies to admin transfers and
  *                           fee changes. The
  *                           contract has no upgrade path: its code is fixed.
@@ -74,13 +75,16 @@ const FEE = BigInt(process.env.FEE_STROOPS ?? "2000000");
 const MAX_FEE = BigInt(process.env.MAX_FEE_STROOPS ?? "20000000");
 if (FEE < 0n || FEE > MAX_FEE) throw new Error("FEE_STROOPS must be between 0 and MAX_FEE_STROOPS");
 const OFFSET = Number(process.env.ROUND_OFFSET ?? "4");
-const ROT_TL = Number(process.env.ROTATION_TIMELOCK_LEDGERS ?? "2880");
+for (const gone of ["ROTATION_TIMELOCK_LEDGERS", "ADMIN_TIMELOCK_LEDGERS"]) {
+  if (process.env[gone]) throw new Error(`${gone} is gone: timelocks are in seconds now (${gone.replace("LEDGERS", "SECS")})`);
+}
+const ROT_TL = Number(process.env.ROTATION_TIMELOCK_SECS ?? "14400");
 if (process.env.UPGRADE_TIMELOCK_LEDGERS) throw new Error("UPGRADE_TIMELOCK_LEDGERS is gone (the contract is immutable); use ADMIN_TIMELOCK_LEDGERS");
-const ADM_TL = Number(process.env.ADMIN_TIMELOCK_LEDGERS ?? "8640");
+const ADM_TL = Number(process.env.ADMIN_TIMELOCK_SECS ?? "43200");
 // The contract enforces these too; failing here saves a wasted upload.
 if (!(OFFSET >= 4 && OFFSET <= 200)) throw new Error("ROUND_OFFSET must be between 4 and 200 drand rounds");
-if (!(ROT_TL >= 2880 && ROT_TL <= 518400)) throw new Error("ROTATION_TIMELOCK_LEDGERS must be between 2880 and 518400 ledgers");
-if (!(ADM_TL >= 8640 && ADM_TL <= 518400)) throw new Error("ADMIN_TIMELOCK_LEDGERS must be between 8640 and 518400 ledgers");
+if (!(Number.isInteger(ROT_TL) && ROT_TL >= 14400 && ROT_TL <= 2592000)) throw new Error("ROTATION_TIMELOCK_SECS must be between 14400 (4 h) and 2592000 (30 days) seconds");
+if (!(Number.isInteger(ADM_TL) && ADM_TL >= 43200 && ADM_TL <= 2592000)) throw new Error("ADMIN_TIMELOCK_SECS must be between 43200 (12 h) and 2592000 (30 days) seconds");
 const WASM_PATH =
   process.env.WASM_PATH ??
   path.resolve(__dirname, "../soroban-contract/target/wasm32v1-none/release/soroban_vrf_oracle.wasm");
@@ -94,7 +98,7 @@ console.log(`  Admin     : ${ADMIN}`);
 console.log(`  Operator  : ${OPERATOR.publicKey()}`);
 console.log(`  BLS pk    : ${ORACLE_BLS_PK.toString("hex").slice(0, 32)}…`);
 console.log(`  Fee       : ${FEE} stroops (native XLM SAC ${CFG.xlmSac}); maximum ever ${MAX_FEE} stroops`);
-console.log(`  Offset    : ${OFFSET} rounds; timelocks rotation ${ROT_TL} / admin transfer ${ADM_TL} ledgers`);
+console.log(`  Offset    : ${OFFSET} rounds; timelocks rotation ${ROT_TL / 3600} h / admin ${ADM_TL / 3600} h`);
 console.log(`  WASM      : ${WASM_PATH}`);
 console.log(`  WASM hash : ${wasmHash.toString("hex")}  (compare with the CI build)`);
 
@@ -132,8 +136,8 @@ const constructorArgs = [
   nativeToScVal(OFFSET, { type: "u32" }),
   new Address(CFG.xlmSac).toScVal(),
   nativeToScVal(FEE, { type: "i128" }),
-  nativeToScVal(ROT_TL, { type: "u32" }),
-  nativeToScVal(ADM_TL, { type: "u32" }),
+  nativeToScVal(BigInt(ROT_TL), { type: "u64" }),
+  nativeToScVal(BigInt(ADM_TL), { type: "u64" }),
   nativeToScVal(MAX_FEE, { type: "i128" }),
 ];
 const adminAccount = await server.getAccount(ADMIN);
@@ -172,8 +176,8 @@ if (out) {
     feeStroops: FEE.toString(),
     maxFeeStroops: MAX_FEE.toString(),
     roundOffset: OFFSET,
-    rotationTimelockLedgers: ROT_TL,
-    adminTimelockLedgers: ADM_TL,
+    rotationTimelockSecs: ROT_TL,
+    adminTimelockSecs: ADM_TL,
     deployTxHash: out.hash,
     deployedAt: new Date().toISOString(),
   };

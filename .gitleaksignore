@@ -12,3 +12,8 @@ oracle-worker/deployed.mainnet.json:generic-api-key:16
 # Public Mainnet contract address (CAW6KECQ…UPRX) used as a second contract id in a
 # worker unit test; flagged as generic-api-key because it follows the word "keys".
 e16880addbfaca071b51cf712c1cbf8e139f0af1:oracle-worker/src/vrf.test.ts:generic-api-key:95
+
+# Public Testnet transaction hashes in the security review, flagged as
+# generic-api-key because they follow the words "previous keys" / "current keys".
+b3005ea90518237c4ba7772ab5573c280898c8af:docs/SECURITY_REVIEW_V2.md:generic-api-key:499
+b3005ea90518237c4ba7772ab5573c280898c8af:docs/SECURITY_REVIEW_V2.md:generic-api-key:500
