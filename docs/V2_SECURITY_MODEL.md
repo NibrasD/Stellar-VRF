@@ -1,8 +1,9 @@
 # Stellar-VRF V2: security model and operations
 
-This describes the contract on `main` (V2). It is validated on Testnet and
-**not yet deployed on Mainnet**; the launch steps are in
-[`MAINNET_LAUNCH.md`](MAINNET_LAUNCH.md). The first version of the contract
+This describes the contract on `main` (V2). It is **live on Mainnet** since
+2026-12-06 at `CBJT2EP7R2TQKK7BUD7TGINBK75VJEMFPFJBQBS2KSGWS4RZMQKDQNNU` (deployment record:
+[`deployed.v2.mainnet.json`](../oracle-worker/deployed.v2.mainnet.json)); the
+launch steps are in [`MAINNET_LAUNCH.md`](MAINNET_LAUNCH.md). The first version of the contract
 (V1) is kept on the `v1` branch.
 
 ## Compared with the first version (V1)

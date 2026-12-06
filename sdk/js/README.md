@@ -33,8 +33,8 @@ SDK 2.x is for the earlier V1 contract and does not work with V2.
 ## Requirements
 
 - **Node.js ≥ 22.12.0** (required by `@stellar/stellar-sdk` v17)
-- A funded Stellar account: a request pays the contract's fee (`getFee()`, 0.2 XLM at
-  launch) plus the network fee
+- A funded Stellar account: a request pays the contract's fee (`getFee()`, 0.3 XLM on
+  Mainnet at launch) plus the network fee
 
 ## Installation
 

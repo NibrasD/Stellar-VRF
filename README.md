@@ -9,8 +9,9 @@ on-chain before it accepts the result.
 contract admin, not the requester. If the operator fails to answer, the request
 is refunded.
 
-> **Status.** This is version 2 of the contract. It is validated on Stellar
-> Testnet and **not yet deployed on Mainnet**; see [Deployments](#deployments).
+> **Status.** This is version 2 of the contract. It is **live on Stellar
+> Mainnet** since 2026-12-06 (`CBJT2EP7R2TQKK7BUD7TGINBK75VJEMFPFJBQBS2KSGWS4RZMQKDQNNU`) after validation on Testnet;
+> see [Deployments](#deployments).
 > It has an internal [security review](docs/SECURITY_REVIEW_V2.md), not an
 > independent audit.
 
@@ -150,8 +151,9 @@ outcome suits whoever chooses it.
 
 ## Fee
 
-A request pays the contract's fee in native XLM (`fee()`; 0.2 XLM at launch)
-plus the network fee. The fee is paid to the operator on fulfillment and
+A request pays the contract's fee in native XLM (`fee()`; 0.3 XLM on Mainnet at
+launch, and never above the 10 XLM maximum fixed at deployment) plus the
+network fee. The fee is paid to the operator on fulfillment and
 returned in full on a refund. Read `fee()` when you request instead of
 hard-coding it.
 
