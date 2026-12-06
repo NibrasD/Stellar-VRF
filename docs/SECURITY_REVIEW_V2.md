@@ -573,6 +573,23 @@ is derived from the requester and its request count in that contract, not from
 the contract's address, so ids are unique only within one contract (the same
 account made the same number of requests in both tests).
 
+Reproducible release build (B-1, found when PR #29 was merged). The hash CI
+printed for the merged commit (`cc6a314f…1948`) differed from the build of the
+same commit on another machine (`e8078063…0a22`, the one deployed above):
+rustc embeds the absolute path of the cargo registry in the WASM, so the
+launch checklist's "your hash equals CI's" could not be met. The two files
+differ only in those path strings. `scripts/build_release_wasm.sh` now remaps
+the paths; CI builds with it and uploads the WASM as an artifact; the deploy
+tool refuses on Mainnet a WASM whose hash is not the `WASM_SHA256` it is given.
+
+| Check | Result |
+|---|---|
+| Same commit, two different repository paths and cargo homes, with the script | same hash `776135101f817a851ed11112b5753ad230f3285c91b176e8955dc406cf9aa9e1` |
+| Same two builds without the script | two different hashes |
+| Deploy tool on Mainnet without `WASM_SHA256`; on Testnet with a wrong one | refused before any transaction |
+| Testnet deploy of the reproducible build (two signers) | `CDW6QAFBQTHHEG2JIEYMZIRTQA6BEFCSO5X5ICV3VN4MSBGCWUIRYIUI`, upload `854593650dd189fc154a6940dd62a5e4159ba00a6069132a4c525a4bc7a2db1c` |
+| Request on it | `720703781338122695` fulfilled after 19.2 s: `196dfa8c44d97017b45c2018182e21f711f5efafe922d51d43c2ed2c332d7a84`; no error in the worker log |
+
 ## What would still be worth an outside look
 
 An independent review of the same code.

@@ -12,9 +12,12 @@ Throughout: `cd oracle-worker`, Node ≥ 22.12, and `export NETWORK=mainnet`.
 - [ ] You have read `V2_SECURITY_MODEL.md` (trust model, rules for consumers)
       and `SECURITY_REVIEW_V2.md` (internal review, not an independent audit).
 - [ ] CI's "Release WASM build" step printed `OK: immutable` for that build.
-- [ ] The WASM you deploy is the CI build of that commit:
-      `sha256sum soroban-contract/target/wasm32v1-none/release/soroban_vrf_oracle.wasm`
-      equals the hash printed by the CI job "Release WASM build".
+- [ ] The WASM you deploy is the CI build of that commit. Either download the
+      artifact `soroban_vrf_oracle-wasm` of that CI run, or build it yourself
+      with `scripts/build_release_wasm.sh` (a plain `cargo build` embeds your
+      machine's paths and gives another hash). Its SHA-256 must equal the hash
+      printed by the CI job "Release WASM build"; pass that hash to the deploy
+      tool as `WASM_SHA256`, which refuses any other file on Mainnet.
 
 ## 1. Keys (new ones; never reuse Testnet or V1 keys)
 
@@ -57,7 +60,8 @@ operator's authorization inside it is valid for 100 ledgers (about 8
 minutes), so have the signers ready before you run it:
 
 ```bash
-ADMIN_PUBLIC=G… ORACLE_STELLAR_SECRET=S… ORACLE_BLS_SECRET_KEY=… node v2_deploy.mjs
+NETWORK=mainnet WASM_SHA256=<hash printed by CI> \
+  ADMIN_PUBLIC=G… ORACLE_STELLAR_SECRET=S… ORACLE_BLS_SECRET_KEY=… node v2_deploy.mjs
 ```
 
 Defaults: fee 0.2 XLM in native XLM, **maximum fee 2 XLM**
