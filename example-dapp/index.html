@@ -4,11 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Stellar VRF — Integration Guide</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="preload" href="../assets/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="../assets/site.css" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: 'Inter', sans-serif; background: #060b18; color: #e0e6f0; min-height: 100vh; }
+    body { font-family: 'Geist', sans-serif; background: #060b18; color: #e0e6f0; min-height: 100vh; }
 
     /* ── Header ── */
     .header {
@@ -54,12 +54,12 @@
     pre {
       background: rgba(0,0,0,0.45); border: 1px solid rgba(59,130,246,0.12);
       border-radius: 10px; padding: 16px 18px; margin: 10px 0 16px;
-      overflow-x: auto; font-family: 'JetBrains Mono', monospace;
+      overflow-x: auto; font-family: 'Geist Mono', monospace;
       font-size: 0.78rem; line-height: 1.65; color: #c9d1d9;
     }
     pre::-webkit-scrollbar { height: 4px; }
     pre::-webkit-scrollbar-thumb { background: rgba(96,165,250,0.2); border-radius: 99px; }
-    code { font-family: 'JetBrains Mono', monospace; }
+    code { font-family: 'Geist Mono', monospace; }
     .inline-code {
       background: rgba(59,130,246,0.1); border: 1px solid rgba(59,130,246,0.15);
       padding: 2px 6px; border-radius: 4px; font-size: 0.8rem; color: #93c5fd;
@@ -75,7 +75,7 @@
     .flow-diagram {
       background: rgba(0,0,0,0.3); border: 1px solid rgba(59,130,246,0.12);
       border-radius: 10px; padding: 20px; margin: 12px 0 16px;
-      font-family: 'JetBrains Mono', monospace; font-size: 0.76rem;
+      font-family: 'Geist Mono', monospace; font-size: 0.76rem;
       line-height: 1.7; color: #94a3b8; white-space: pre; overflow-x: auto;
     }
     .flow-diagram .hl { color: #60a5fa; }
@@ -97,7 +97,7 @@
       width: 100%; background: rgba(0,0,0,0.3);
       border: 1px solid rgba(59,130,246,0.2); color: #e0e6f0;
       padding: 10px 14px; border-radius: 10px;
-      font-family: 'JetBrains Mono', monospace; font-size: 0.9rem;
+      font-family: 'Geist Mono', monospace; font-size: 0.9rem;
       transition: border-color 0.2s, box-shadow 0.2s;
     }
     input:focus, textarea:focus { outline: none; border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,0.12); }
@@ -107,7 +107,7 @@
       background: linear-gradient(135deg, #1e40af, #2563eb);
       color: #fff; border: none; padding: 12px 24px;
       border-radius: 10px; cursor: pointer;
-      font-size: 0.9rem; font-family: 'Inter', sans-serif; font-weight: 600;
+      font-size: 0.9rem; font-family: 'Geist', sans-serif; font-weight: 600;
       transition: all 0.2s;
       box-shadow: 0 4px 14px rgba(37,99,235,0.3);
     }
@@ -134,7 +134,7 @@
     }
     .result-number {
       font-size: 3.8rem; font-weight: 700; letter-spacing: -3px;
-      font-family: 'JetBrains Mono', monospace;
+      font-family: 'Geist Mono', monospace;
       background: linear-gradient(135deg, #86efac, #34d399);
       -webkit-background-clip: text; -webkit-text-fill-color: transparent;
     }
@@ -144,7 +144,7 @@
     .proof-display {
       background: rgba(0,0,0,0.3); border: 1px solid rgba(59,130,246,0.12);
       border-radius: 10px; padding: 16px; margin-top: 16px;
-      word-break: break-all; font-size: 0.78rem; font-family: 'JetBrains Mono', monospace;
+      word-break: break-all; font-size: 0.78rem; font-family: 'Geist Mono', monospace;
     }
     .proof-display .field { margin-bottom: 12px; }
     .proof-display .field:last-child { margin-bottom: 0; }
@@ -195,14 +195,14 @@
 </head>
 <body>
   <div class="header">
-    <h1>📘 Stellar VRF — Integration Guide</h1>
+    <h1><a class="brand home-link" href="../" aria-label="Stellar VRF home"><svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="bm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#bm)"/><path d="M16 6c.9 5.6 4.4 9.1 10 10-5.6.9-9.1 4.4-10 10-.9-5.6-4.4-9.1-10-10 5.6-.9 9.1-4.4 10-10z" fill="#fff"/></svg></a>Stellar VRF — Integration Guide</h1>
     <span id="network-badge" class="badge">● Testnet</span>
   </div>
 
   <nav class="site-nav">
-    <a href="../dashboard/" class="nav-link">📊 Dashboard</a>
-    <a href="../playground/" class="nav-link">🔬 Playground</a>
-    <a href="../example-dapp/" class="nav-link active">📘 Integration Guide</a>
+    <a href="../dashboard/" class="nav-link"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>Dashboard</a>
+    <a href="../playground/" class="nav-link"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>Playground</a>
+    <a href="../example-dapp/" class="nav-link active"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>Integration Guide</a>
   </nav>
 
   <div class="container">
@@ -212,7 +212,7 @@
     <!-- ═══════════════════════════════════════════════════════════════════ -->
 
     <div class="card">
-      <h2>🔮 What is Stellar VRF?</h2>
+      <h2>What is Stellar VRF?</h2>
       <p>Stellar VRF is a <strong style="color:#e0e6f0">Verifiable Random Function</strong> oracle for the Stellar/Soroban blockchain. It generates cryptographically provable random numbers using BLS12-381 cryptography and the drand distributed randomness beacon.</p>
       <p>Any dApp can request on-chain randomness by calling the VRF smart contract. The oracle fulfills the request with a BLS proof that the contract verifies on-chain, so every result is <strong style="color:#e0e6f0">publicly verifiable</strong> against the registered oracle and drand keys.</p>
       <div class="net-info" style="margin-top:10px">
@@ -244,7 +244,7 @@
 
     <!-- ── JS SDK ── -->
     <div class="card">
-      <h2>⚡ Option A — JavaScript SDK</h2>
+      <h2>Option A — JavaScript SDK</h2>
       <p>The fastest way to integrate. Install the SDK and call the contract with a few lines of code. Requires <strong>Node.js ≥ 22.12.0</strong> (<span class="inline-code">@stellar/stellar-sdk</span> v17). The example below signs with a server-side keypair; in a browser, sign with a wallet such as Varial instead (see Option C).</p>
       <p><small style="color:#94a3b8">Prefer Rust? The <a class="tx-link" href="https://crates.io/crates/stellar-vrf-sdk" target="_blank" rel="noopener noreferrer">Rust SDK</a> is <strong>read/verify only</strong>: it queries results and reproduces derivations, but cannot submit <span class="inline-code">request()</span>.</small></p>
 
@@ -319,12 +319,12 @@ const roll = 1n + deriveRangeFromBeta(beta, requestId, 100n);</pre>
 
     <!-- ── Rust Consumer ── -->
     <div class="card">
-      <h2>🦀 Option B — Soroban Consumer Contract (Rust)</h2>
+      <h2>Option B — Soroban Consumer Contract (Rust)</h2>
       <p>For fully on-chain integration, your Soroban contract can request randomness and receive the result via a callback. This is the most secure approach — everything happens on-chain.</p>
 
       <h3>1. Request with Callback</h3>
       <p>Your contract calls <span class="inline-code">request_with_callback()</span> on the VRF contract. The oracle's <span class="inline-code">fulfill()</span> makes the result final and runs none of your code; your <span class="inline-code">on_vrf()</span> is then called by a separate <span class="inline-code">deliver(request_id)</span> transaction, which the oracle worker sends and which anyone (you included) may send or retry.</p>
-      <p><strong style="color:#fbbf24">⚠️ Freeze everything the outcome depends on before you request.</strong> The result is public from <span class="inline-code">fulfill()</span> on, and <span class="inline-code">on_vrf()</span> runs later. A contract that still accepts bets, entries or withdrawals in between can be exploited by anyone who reads the result.</p>
+      <p><strong style="color:#fbbf24">Freeze everything the outcome depends on before you request.</strong> The result is public from <span class="inline-code">fulfill()</span> on, and <span class="inline-code">on_vrf()</span> runs later. A contract that still accepts bets, entries or withdrawals in between can be exploited by anyone who reads the result.</p>
       <span class="code-label">Rust (Soroban)</span>
       <pre>pub fn request_sample(env: Env, requester: Address, range_max: u64) -> u64 {
     requester.require_auth();
@@ -376,7 +376,7 @@ const roll = 1n + deriveRangeFromBeta(beta, requestId, 100n);</pre>
 }</pre>
 
       <h3>2. Receive the Callback</h3>
-      <p><strong style="color:#fbbf24">⚠️ Important:</strong> The VRF contract is the caller of <span class="inline-code">on_vrf()</span>, not the user or the oracle. You must call <span class="inline-code">vrf_contract.require_auth()</span> to verify the caller.</p>
+      <p><strong style="color:#fbbf24">Important:</strong> The VRF contract is the caller of <span class="inline-code">on_vrf()</span>, not the user or the oracle. You must call <span class="inline-code">vrf_contract.require_auth()</span> to verify the caller.</p>
       <span class="code-label">Rust (Soroban)</span>
       <pre>pub fn on_vrf(env: Env, sample_id: u64, beta_output: BytesN&lt;32&gt;, _alpha_seed: BytesN&lt;32&gt;) {
     // CRITICAL: Only the trusted VRF contract may call this
@@ -449,7 +449,7 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
 
     <!-- ── Direct SDK (Browser) ── -->
     <div class="card">
-      <h2>🌐 Option C — Direct Browser Integration</h2>
+      <h2>Option C — Direct Browser Integration</h2>
       <p>If you prefer not to use the SDK package, you can call the VRF contract directly using the Stellar SDK from a CDN and let the user's wallet sign. This is how the <a class="tx-link" href="../playground/">Playground</a> works. <strong>Never ask users to paste a secret key into a web page</strong>: use a wallet such as <a class="tx-link" href="https://varialwallet.com/" target="_blank" rel="noopener noreferrer">Varial</a> (formerly Freighter), which keeps the key in the extension and shows the user what they are signing.</p>
       <span class="code-label">HTML</span>
       <pre>&lt;script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17.4.0/dist/stellar-sdk.min.js"&gt;&lt;/script&gt;
@@ -495,10 +495,10 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
     <!-- INTERACTIVE DEMO                                                   -->
     <!-- ═══════════════════════════════════════════════════════════════════ -->
 
-    <div class="section-divider">🚀 Try it Live</div>
+    <div class="section-divider">Try it Live</div>
 
     <div class="card">
-      <h2>🔗 Connect &amp; Test</h2>
+      <h2>Connect &amp; Test</h2>
       <p>Connect a funded Stellar account below to submit a real VRF request and see the full flow in action.</p>
       <div style="display:flex;gap:8px;margin-bottom:14px">
         <button id="btn-testnet" onclick="switchNetwork('testnet')"
@@ -507,10 +507,10 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
           style="padding:7px 16px;border-radius:8px;border:1px solid #1e3a5f;background:transparent;color:#94a3b8;font-size:0.82rem">Mainnet</button>
       </div>
       <div id="network-info-box" class="net-info">
-        ⚠️ <strong>Stellar Testnet</strong> — free to use. Click the fund button to get a funded keypair instantly.
+        <strong>Stellar Testnet</strong> — free to use. Click the fund button to get a funded keypair instantly.
       </div>
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:6px">
-        <button type="button" id="freighter-btn" onclick="connectFreighter()">🔐 Connect Varial wallet</button>
+        <button type="button" id="freighter-btn" onclick="connectFreighter()">Connect Varial wallet</button>
       </div>
       <small id="freighter-hint" style="color:#475569;display:block;margin-bottom:12px">
         Recommended. Your key stays in the wallet; you approve every transaction there.
@@ -525,14 +525,14 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
         <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap">
           <button type="button" id="connect-btn" onclick="initClient()">Connect Testnet key</button>
           <button type="button" id="fund-btn" onclick="createTestnetAccount()"
-            style="background:#065f46">⚡ Create &amp; Fund Testnet Account</button>
+            style="background:#065f46">Create &amp; Fund Testnet Account</button>
         </div>
       </form>
       <div id="connect-status" style="margin-top:12px;font-size:0.85rem"></div>
     </div>
 
     <div class="card">
-      <h2>📡 Request Verifiable Randomness</h2>
+      <h2>Request Verifiable Randomness</h2>
 
       <div class="step">
         <div class="step-num">1</div>
@@ -564,7 +564,7 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
       <div class="step">
         <div class="step-num">3</div>
         <div style="flex:1">
-          <button id="request-btn" onclick="submitRequest()">🔒 Request Verifiable Randomness</button>
+          <button id="request-btn" onclick="submitRequest()">Request Verifiable Randomness</button>
         </div>
       </div>
 
@@ -572,7 +572,7 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
     </div>
 
     <div class="card" id="result-card" style="display:none">
-      <h2>✅ Verified Random Output</h2>
+      <h2>Verified Random Output</h2>
       <div class="result-box">
         <div class="result-number" id="result-number">—</div>
         <div class="result-label" id="result-label">Verified on Stellar</div>
@@ -707,10 +707,10 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
       infoBox.className = isMain ? "net-info mainnet" : "net-info";
       fillGuide(net);
       infoBox.innerHTML = !NETWORK.contract
-        ? `ℹ️ Stellar VRF V2 is <strong>not deployed on ${isMain ? "Mainnet" : "Testnet"} yet</strong>. Select the other network.`
+        ? `Stellar VRF V2 is <strong>not deployed on ${isMain ? "Mainnet" : "Testnet"} yet</strong>. Select the other network.`
         : isMain
-        ? `🔴 <strong>Stellar Mainnet</strong> — real XLM will be spent (the request fee shown above plus the network fee). Mainnet transactions are signed <strong>only with the Varial wallet</strong>; this page never accepts a Mainnet secret key. Set Varial to Mainnet first.`
-        : `⚠️ <strong>Stellar Testnet</strong> — free to use. Connect Varial (set to Testnet), or click the fund button for a throwaway keypair.`;
+        ? `<strong>Stellar Mainnet</strong> — real XLM will be spent (the request fee shown above plus the network fee). Mainnet transactions are signed <strong>only with the Varial wallet</strong>; this page never accepts a Mainnet secret key. Set Varial to Mainnet first.`
+        : `<strong>Stellar Testnet</strong> — free to use. Connect Varial (set to Testnet), or click the fund button for a throwaway keypair.`;
 
       // Secret-key entry is Testnet-only: hide it entirely on Mainnet.
       document.getElementById("testnet-key-form").style.display = isMain ? "none" : "block";
@@ -751,19 +751,19 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
         document.getElementById("secret-key").value = kp.secret();
         await window.initClient();
       } catch (e) {
-        status.innerHTML = `<span style="color:#fca5a5">❌ ${esc(e.message)}</span>`;
+        status.innerHTML = `<span style="color:#fca5a5">${esc(e.message)}</span>`;
       }
     };
 
     function setConnected(s) {
       signer = s;
       document.getElementById("connect-status").innerHTML =
-        `✅ Connected via ${esc(s.kind)}: <span style="color:#34d399">${esc(s.address.slice(0, 20))}…</span>`;
+        `Connected via ${esc(s.kind)}: <span style="color:#34d399">${esc(s.address.slice(0, 20))}…</span>`;
       document.getElementById("request-btn").disabled = false;
     }
     function connectFailed(e) {
       signer = null;
-      document.getElementById("connect-status").innerHTML = `<span style="color:#fca5a5">❌ ${esc(e.message)}</span>`;
+      document.getElementById("connect-status").innerHTML = `<span style="color:#fca5a5">${esc(e.message)}</span>`;
       document.getElementById("request-btn").disabled = true;
     }
 
@@ -881,7 +881,7 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
     window.submitRequest = async function () {
       if (!signer) {
         document.getElementById("status-area").innerHTML =
-          `<div class="status error">❌ Connect a funded account first (use the Connect card above).</div>`;
+          `<div class="status error">Connect a funded account first (use the Connect card above).</div>`;
         return;
       }
       const btn = document.getElementById("request-btn");
@@ -948,9 +948,9 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
           <div class="field"><div class="field-label">Request ID</div><div class="field-value">${safeReqId}</div></div>
           <div class="field"><div class="field-label">Request TX</div><div class="field-value"><a class="tx-link" href="${esc(safeHashUrl)}" target="_blank" rel="noopener noreferrer">${safeHash}</a></div></div>
           <div class="field"><div class="field-label">Derived Result</div><div class="field-value">${esc(String(result))} ∈ [${esc(String(rangeMin))}, ${esc(String(rangeMax))}]</div></div>`;
-        statusArea.innerHTML = `<div class="status success">✅ Fulfilled; the proof was verified on-chain against the registered oracle and drand keys, and anyone can re-check it.</div>`;
+        statusArea.innerHTML = `<div class="status success">Fulfilled; the proof was verified on-chain against the registered oracle and drand keys, and anyone can re-check it.</div>`;
       } catch (e) {
-        statusArea.innerHTML = `<div class="status error">⚠️ ${esc(e.message)}</div>`;
+        statusArea.innerHTML = `<div class="status error">${esc(e.message)}</div>`;
       } finally {
         btn.disabled = false;
       }
