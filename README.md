@@ -9,8 +9,9 @@ on-chain before it accepts the result.
 contract admin, not the requester. If the operator fails to answer, the request
 is refunded.
 
-> **Status.** This is version 2 of the contract. It is validated on Stellar
-> Testnet and **not yet deployed on Mainnet**; see [Deployments](#deployments).
+> **Status.** This is version 2 of the contract. It is **live on Stellar
+> Mainnet** since 2026-12-06 (`CBJT2EP7R2TQKK7BUD7TGINBK75VJEMFPFJBQBS2KSGWS4RZMQKDQNNU`) after validation on Testnet;
+> see [Deployments](#deployments).
 > It has an internal [security review](docs/SECURITY_REVIEW_V2.md), not an
 > independent audit.
 
@@ -63,7 +64,7 @@ change a result or the code. Details: [`docs/V2_SECURITY_MODEL.md`](docs/V2_SECU
 
 | Network | Contract | Status |
 |---|---|---|
-| Mainnet | `CONTRACT_ID_AFTER_MAINNET_DEPLOYMENT` | Not deployed yet. Launch steps: [`docs/MAINNET_LAUNCH.md`](docs/MAINNET_LAUNCH.md) |
+| Mainnet | [`CBJT2EP7R2TQKK7BUD7TGINBK75VJEMFPFJBQBS2KSGWS4RZMQKDQNNU`](https://stellar.expert/explorer/public/contract/CBJT2EP7R2TQKK7BUD7TGINBK75VJEMFPFJBQBS2KSGWS4RZMQKDQNNU) | Live since 2026-12-06. WASM hash `776135101f817a851ed11112b5753ad230f3285c91b176e8955dc406cf9aa9e1` (commit `af8aafc`); deployment record: [`oracle-worker/deployed.v2.mainnet.json`](oracle-worker/deployed.v2.mainnet.json) |
 | Testnet | deployed per test run; addresses and transactions are in the [security review](docs/SECURITY_REVIEW_V2.md#testnet-check-of-the-fixes) | Validated |
 
 The first version of the contract (V1, Mainnet
@@ -85,7 +86,7 @@ import { VrfClient, VrfContractError, Networks } from "stellar-vrf-sdk";
 import { Keypair } from "@stellar/stellar-sdk";
 
 const client = new VrfClient({
-  contractId: "CONTRACT_ID_AFTER_MAINNET_DEPLOYMENT",
+  contractId: "CBJT2EP7R2TQKK7BUD7TGINBK75VJEMFPFJBQBS2KSGWS4RZMQKDQNNU",
   rpcUrl: "https://mainnet.sorobanrpc.com",
   networkPassphrase: Networks.PUBLIC,
   // Server-side only. Never put a secret key in a web page.
@@ -150,8 +151,9 @@ outcome suits whoever chooses it.
 
 ## Fee
 
-A request pays the contract's fee in native XLM (`fee()`; 0.2 XLM at launch)
-plus the network fee. The fee is paid to the operator on fulfillment and
+A request pays the contract's fee in native XLM (`fee()`; 0.3 XLM on Mainnet at
+launch, and never above the 10 XLM maximum fixed at deployment) plus the
+network fee. The fee is paid to the operator on fulfillment and
 returned in full on a refund. Read `fee()` when you request instead of
 hard-coding it.
 

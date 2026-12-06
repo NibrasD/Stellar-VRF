@@ -1,0 +1,48 @@
+name: Mainnet monitor
+
+# Read-only check of the live V2 contract (docs/MAINNET_LAUNCH.md, step 5):
+# pending rotations, fee changes and admin transfers, a revoked active epoch,
+# an admin account that is not a multisig, a low operator balance and entries
+# close to expiry. It runs on GitHub's servers, which hold no keys. A failed
+# run is the alert: GitHub emails the account that last changed this schedule.
+# GitHub may delay scheduled runs by a few minutes at busy times.
+#
+# When you start a governance action yourself, run it by hand with the
+# expected action (rotation, fee or admin) so it is reported as information.
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      expect:
+        description: 'Expected governance action(s): rotation, fee, admin (comma-separated)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mainnet-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.12.0'
+      - name: Install dependencies
+        working-directory: oracle-worker
+        run: npm ci --omit=dev
+      - name: Check the Mainnet contract
+        working-directory: oracle-worker
+        env:
+          NETWORK: mainnet
+          CONTRACT_ADDRESS: CBJT2EP7R2TQKK7BUD7TGINBK75VJEMFPFJBQBS2KSGWS4RZMQKDQNNU
+          MONITOR_EXPECT: ${{ github.event.inputs.expect || '' }}
+        run: node v2_monitor.mjs

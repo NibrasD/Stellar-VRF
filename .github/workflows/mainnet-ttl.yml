@@ -1,0 +1,47 @@
+name: Mainnet TTL keeper
+
+# Weekly: keeps the Mainnet contract's instance, WASM code and active key
+# epoch alive (oracle-worker/ttl_extend.mjs). It sends a transaction only when
+# an entry has less than 45 days left, and extends it to 60 days.
+#
+# Signs with a dedicated keeper account, never the oracle key: the repository
+# secret MAINNET_KEEPER_SECRET holds only that key, and the account holds only
+# a few XLM for rent. Without the secret the job runs the read-only check,
+# which fails (and so alerts) when an entry has less than 14 days left.
+
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mainnet-ttl
+  cancel-in-progress: false
+
+jobs:
+  ttl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.12.0'
+      - name: Install dependencies
+        working-directory: oracle-worker
+        run: npm ci --omit=dev
+      - name: Extend TTL if needed
+        working-directory: oracle-worker
+        env:
+          KEEPER_SECRET: ${{ secrets.MAINNET_KEEPER_SECRET }}
+          CONTRACT: CBJT2EP7R2TQKK7BUD7TGINBK75VJEMFPFJBQBS2KSGWS4RZMQKDQNNU
+        run: |
+          if [ -z "$KEEPER_SECRET" ]; then
+            echo "::warning::MAINNET_KEEPER_SECRET is not set: running the read-only check only."
+            node ttl_extend.mjs --mainnet --check --contract "$CONTRACT"
+          else
+            node ttl_extend.mjs --mainnet --contract "$CONTRACT"
+          fi

@@ -22,7 +22,7 @@ auditable.
 > [security model](https://github.com/NibrasD/Stellar-VRF/blob/main/docs/V2_SECURITY_MODEL.md).
 
 **Version 3.x is for the V2 contract.** Mainnet contract id:
-`CONTRACT_ID_AFTER_MAINNET_DEPLOYMENT` (the current address is always in the
+`CBJT2EP7R2TQKK7BUD7TGINBK75VJEMFPFJBQBS2KSGWS4RZMQKDQNNU` (the current address is always in the
 [repository README](https://github.com/NibrasD/Stellar-VRF#deployments)).
 Version 2.x is for the earlier V1 contract and does not work with V2.
 
@@ -81,7 +81,7 @@ use stellar_vrf_sdk::{VrfClient, VrfClientConfig, Network};
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = VrfClient::new(VrfClientConfig {
-        contract_id: "CONTRACT_ID_AFTER_MAINNET_DEPLOYMENT".into(),
+        contract_id: "CBJT2EP7R2TQKK7BUD7TGINBK75VJEMFPFJBQBS2KSGWS4RZMQKDQNNU".into(),
         network: Network::Mainnet,
         secret_key: String::new(), // unused: this client is read-only
     });
