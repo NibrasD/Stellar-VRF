@@ -138,12 +138,16 @@ jobs:
           path: soroban-contract/fuzz-evidence/
 
       - name: Release WASM build (pinned toolchain) + SHA256
-        working-directory: soroban-contract
-        run: |
-          cargo build --release --target wasm32v1-none
-          sha256sum target/wasm32v1-none/release/*.wasm
-          # The contract must not be able to replace its own code.
-          python3 ../scripts/check_immutable_wasm.py target/wasm32v1-none/release/soroban_vrf_oracle.wasm
+        # The script removes machine paths from the WASM, so this hash is the
+        # one anybody gets from the same commit, and it fails if the contract
+        # could replace its own code.
+        run: scripts/build_release_wasm.sh
+      - name: Upload the release WASM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: soroban_vrf_oracle-wasm
+          path: soroban-contract/target/wasm32v1-none/release/soroban_vrf_oracle.wasm
+          if-no-files-found: error
 
   rust-sdk:
     name: Rust SDK (test + package)
