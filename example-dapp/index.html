@@ -245,7 +245,7 @@
     <!-- ── JS SDK ── -->
     <div class="card">
       <h2>⚡ Option A — JavaScript SDK</h2>
-      <p>The fastest way to integrate. Install the SDK and call the contract with a few lines of code. Requires <strong>Node.js ≥ 22.12.0</strong> (<span class="inline-code">@stellar/stellar-sdk</span> v17). The example below signs with a server-side keypair; in a browser, sign with a wallet such as Freighter instead (see Option C).</p>
+      <p>The fastest way to integrate. Install the SDK and call the contract with a few lines of code. Requires <strong>Node.js ≥ 22.12.0</strong> (<span class="inline-code">@stellar/stellar-sdk</span> v17). The example below signs with a server-side keypair; in a browser, sign with a wallet such as Varial instead (see Option C).</p>
       <p><small style="color:#94a3b8">Prefer Rust? The <a class="tx-link" href="https://crates.io/crates/stellar-vrf-sdk" target="_blank" rel="noopener noreferrer">Rust SDK</a> is <strong>read/verify only</strong>: it queries results and reproduces derivations, but cannot submit <span class="inline-code">request()</span>.</small></p>
 
       <h3>1. Install</h3>
@@ -450,7 +450,7 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
     <!-- ── Direct SDK (Browser) ── -->
     <div class="card">
       <h2>🌐 Option C — Direct Browser Integration</h2>
-      <p>If you prefer not to use the SDK package, you can call the VRF contract directly using the Stellar SDK from a CDN and let the user's wallet sign. This is how the <a class="tx-link" href="../playground/">Playground</a> works. <strong>Never ask users to paste a secret key into a web page</strong>: use a wallet such as <a class="tx-link" href="https://www.freighter.app/" target="_blank" rel="noopener noreferrer">Freighter</a>, which keeps the key in the extension and shows the user what they are signing.</p>
+      <p>If you prefer not to use the SDK package, you can call the VRF contract directly using the Stellar SDK from a CDN and let the user's wallet sign. This is how the <a class="tx-link" href="../playground/">Playground</a> works. <strong>Never ask users to paste a secret key into a web page</strong>: use a wallet such as <a class="tx-link" href="https://varialwallet.com/" target="_blank" rel="noopener noreferrer">Varial</a> (formerly Freighter), which keeps the key in the extension and shows the user what they are signing.</p>
       <span class="code-label">HTML</span>
       <pre>&lt;script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17.4.0/dist/stellar-sdk.min.js"&gt;&lt;/script&gt;
 &lt;script src="https://cdn.jsdelivr.net/npm/@stellar/freighter-api@6.0.1/build/index.min.js"&gt;&lt;/script&gt;
@@ -462,7 +462,7 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
   const PASSPHRASE = <span data-netconst>—</span>;
   const server     = new rpc.Server("<span data-rpc>—</span>");
 
-  // 1. Ask the wallet for the user's address (opens a Freighter prompt).
+  // 1. Ask the wallet for the user's address (opens a Varial prompt).
   const access = await freighter.requestAccess();
   if (access.error) throw new Error(access.error.message);
   const address = access.address;
@@ -510,11 +510,11 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
         ⚠️ <strong>Stellar Testnet</strong> — free to use. Click the fund button to get a funded keypair instantly.
       </div>
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:6px">
-        <button type="button" id="freighter-btn" onclick="connectFreighter()">🦊 Connect Freighter wallet</button>
+        <button type="button" id="freighter-btn" onclick="connectFreighter()">🔐 Connect Varial wallet</button>
       </div>
       <small id="freighter-hint" style="color:#475569;display:block;margin-bottom:12px">
         Recommended. Your key stays in the wallet; you approve every transaction there.
-        <a class="tx-link" href="https://www.freighter.app/" target="_blank" rel="noopener noreferrer">Get Freighter ↗</a>
+        <a class="tx-link" href="https://varialwallet.com/" target="_blank" rel="noopener noreferrer">Get Varial ↗</a>
       </small>
       <!-- Secret-key entry exists ONLY for Testnet throwaway accounts. It is
            hidden and refused in code on Mainnet. -->
@@ -584,7 +584,7 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
 
   <!-- Stellar SDK UMD bundle -->
   <script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17.4.0/dist/stellar-sdk.min.js" integrity="sha384-XFLlFedMV0w1RG+x1e/VrR49BGtuDQzvn5/guUY+sDYOP/+yiKIVgBn8OuTH/eye" crossorigin="anonymous"></script>
-  <!-- Freighter wallet API (UMD, exposes window.freighterApi). Pinned + SRI. -->
+  <!-- Varial (formerly Freighter) wallet API, still published as @stellar/freighter-api (UMD, exposes window.freighterApi). Pinned + SRI. -->
   <script src="https://cdn.jsdelivr.net/npm/@stellar/freighter-api@6.0.1/build/index.min.js" integrity="sha384-PBwq0JVfqy16Z6jvKJPx93jpStXbwF2oWvsRTODkvE/3hOX5zmLvAuMiKgAaxe2b" crossorigin="anonymous"></script>
   <script>
     const SDK = window.StellarSdk;
@@ -675,7 +675,7 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
     };
     let NETWORK = NETWORKS.testnet;
     let server = null;
-    // The active signer: { address, sign(tx) -> signed tx }. Either a Freighter
+    // The active signer: { address, sign(tx) -> signed tx }. Either a Varial
     // wallet (any network) or a local Testnet-only throwaway Keypair.
     let signer = null;
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -709,8 +709,8 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
       infoBox.innerHTML = !NETWORK.contract
         ? `ℹ️ Stellar VRF V2 is <strong>not deployed on ${isMain ? "Mainnet" : "Testnet"} yet</strong>. Select the other network.`
         : isMain
-        ? `🔴 <strong>Stellar Mainnet</strong> — real XLM will be spent (the request fee shown above plus the network fee). Mainnet transactions are signed <strong>only with the Freighter wallet</strong>; this page never accepts a Mainnet secret key. Set Freighter to Mainnet first.`
-        : `⚠️ <strong>Stellar Testnet</strong> — free to use. Connect Freighter (set to Testnet), or click the fund button for a throwaway keypair.`;
+        ? `🔴 <strong>Stellar Mainnet</strong> — real XLM will be spent (the request fee shown above plus the network fee). Mainnet transactions are signed <strong>only with the Varial wallet</strong>; this page never accepts a Mainnet secret key. Set Varial to Mainnet first.`
+        : `⚠️ <strong>Stellar Testnet</strong> — free to use. Connect Varial (set to Testnet), or click the fund button for a throwaway keypair.`;
 
       // Secret-key entry is Testnet-only: hide it entirely on Mainnet.
       document.getElementById("testnet-key-form").style.display = isMain ? "none" : "block";
@@ -767,24 +767,24 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
       document.getElementById("request-btn").disabled = true;
     }
 
-    // Freighter: the key never leaves the wallet. Works on Testnet and Mainnet;
+    // Varial: the key never leaves the wallet. Works on Testnet and Mainnet;
     // the wallet must be set to the same network as the page.
     window.connectFreighter = async function () {
       try {
         const fa = window.freighterApi;
-        if (!fa) throw new Error("Freighter API failed to load.");
+        if (!fa) throw new Error("Varial API failed to load.");
         const conn = await fa.isConnected();
-        if (!conn || !conn.isConnected) throw new Error("Freighter extension not detected. Install it from freighter.app and reload.");
+        if (!conn || !conn.isConnected) throw new Error("Varial extension not detected. Install it from varialwallet.com and reload.");
         const access = await fa.requestAccess();
         if (access.error) throw new Error(access.error.message || String(access.error));
         const net = await fa.getNetworkDetails();
         if (net.error) throw new Error(net.error.message || String(net.error));
         if (net.networkPassphrase !== NETWORK.passphrase)
-          throw new Error(`Freighter is set to "${net.network}". Switch Freighter to ${isMainnet() ? "Mainnet" : "Testnet"} to match this page.`);
+          throw new Error(`Varial is set to "${net.network}". Switch Varial to ${isMainnet() ? "Mainnet" : "Testnet"} to match this page.`);
         const address = access.address;
         await ensureServer().getAccount(address);   // must exist / be funded
         setConnected({
-          kind: "Freighter",
+          kind: "Varial",
           address,
           async sign(tx) {
             const res = await fa.signTransaction(tx.toXDR(), { networkPassphrase: NETWORK.passphrase, address });
@@ -800,7 +800,7 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
       const input = document.getElementById("secret-key");
       const secret = input.value.trim();
       try {
-        if (isMainnet()) throw new Error("Secret keys are not accepted on Mainnet. Use the Freighter wallet.");
+        if (isMainnet()) throw new Error("Secret keys are not accepted on Mainnet. Use the Varial wallet.");
         const kp = Keypair.fromSecret(secret);
         input.value = "";                            // don't leave it in the DOM
         await ensureServer().getAccount(kp.publicKey());
