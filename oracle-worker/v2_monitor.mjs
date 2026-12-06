@@ -43,7 +43,10 @@ export function evaluate(state, opts) {
   const info = [];
   const pend = (name, key, p, detail) => {
     if (!p) return;
-    const line = `pending ${name}: ${detail(p)}; executable after ledger ${p.execute_after_ledger} (now ${state.ledger})`;
+    const at = Number(p.execute_after);
+    const left = at - state.now;
+    const when = left > 0 ? `in ${(left / 3600).toFixed(1)} h` : "now";
+    const line = `pending ${name}: ${detail(p)}; executable ${when} (${new Date(at * 1000).toISOString()})`;
     (opts.expect.has(key) ? info : alerts).push(line);
   };
   pend("KEY ROTATION", "rotation", state.pendingRotation, (p) => `epoch ${p.new_epoch_id}, operator ${p.new_epoch.oracle_address}`);
@@ -97,6 +100,7 @@ async function readState(server) {
   const bal = operator.startsWith("G") ? Number((await server.getAccountEntry(operator)).balance) / 1e7 : Infinity;
   return {
     ledger,
+    now: Math.floor(Date.now() / 1000),
     admin,
     operator,
     operatorXlm: bal,
