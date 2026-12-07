@@ -273,8 +273,9 @@ console.log("Request ID:", requestId);</pre>
 
       <h3>3. Wait for Fulfillment &amp; Get Result</h3>
       <span class="code-label">JavaScript / TypeScript</span>
-      <pre>// The oracle typically fulfills within 10–30 seconds
-const proof = await client.waitForFulfillment(requestId, 120_000);
+      <pre>// The oracle typically fulfills within 10–30 seconds. Wait out the whole
+// fulfillment window (~5 min), not the SDK's 120 s default: see below.
+const proof = await client.waitForFulfillment(requestId, 330_000);
 console.log("Beta output:", Buffer.from(proof.betaOutput).toString("hex"));
 
 // Derive a random number in an inclusive range [1, 1000]
@@ -282,7 +283,7 @@ const result = await client.deriveRandomInRange(requestId, 1n, 1000n);
 console.log("Random number:", result);</pre>
 
       <h3>If the oracle does not answer</h3>
-      <p>A request can be fulfilled only within 5 minutes (100 drand rounds). After that it can only be refunded. <strong style="color:#fbbf24">Cancel the draw; never request again for the same event</strong>, or whoever withheld the result gets a second roll.</p>
+      <p>A request can be fulfilled only within 100 drand rounds (5 minutes) after the round it is bound to, so until about 5 min 15 s after the request. After that it can only be refunded. <strong style="color:#fbbf24">Cancel the draw; never request again for the same event</strong>, or whoever withheld the result gets a second roll.</p>
       <span class="code-label">JavaScript / TypeScript</span>
       <pre>import { VrfContractError } from "stellar-vrf-sdk";
 
@@ -328,6 +329,11 @@ const roll = 1n + deriveRangeFromBeta(beta, requestId, 100n);</pre>
       <span class="code-label">Rust (Soroban)</span>
       <pre>pub fn request_sample(env: Env, requester: Address, range_max: u64) -> u64 {
     requester.require_auth();
+    // max = 0 would make on_vrf() fail forever: the request is paid and fulfilled,
+    // so it can no longer be refunded, and the callback can never be delivered.
+    if range_max == 0 {
+        panic!("range_max must be greater than zero");
+    }
 
     let vrf_contract: Address = env.storage().instance()
         .get(&amp;ConsumerKey::VrfContract).unwrap();
@@ -384,9 +390,12 @@ const roll = 1n + deriveRangeFromBeta(beta, requestId, 100n);</pre>
         .get(&amp;ConsumerKey::VrfContract).unwrap();
     vrf_contract.require_auth();
 
-    // Idempotency: reject duplicate callbacks
-    if env.storage().persistent().has(&amp;ConsumerKey::SampleResult(sample_id)) {
-        return;
+    // Idempotency. Results are keyed by the VRF contract too: request ids are
+    // only unique within one VRF contract, and a new VRF address starts the
+    // same id sequence for this consumer again.
+    let result_key = ConsumerKey::SampleResult(vrf_contract.clone(), sample_id);
+    if env.storage().persistent().has(&amp;result_key) {
+        panic!("already processed");
     }
 
     // Validate this is a request we initiated
@@ -399,8 +408,8 @@ const roll = 1n + deriveRangeFromBeta(beta, requestId, 100n);</pre>
     // `raw % range_max` on beta bytes: that is biased for most ranges.
     let sample = derive_in_range(&amp;env, sample_id, &amp;beta_output, range_max);
 
-    env.storage().persistent()
-        .set(&amp;ConsumerKey::SampleResult(sample_id), &amp;sample);
+    env.storage().persistent().set(&amp;result_key, &amp;sample);
+    env.storage().persistent().remove(&amp;ConsumerKey::PendingSample(sample_id));
 }
 
 /// Byte-for-byte copy of the VRF contract's derive_random_in_range():
@@ -423,11 +432,12 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
         let mut buf = [0u8; 16];
         buf.copy_from_slice(half);
         let c = u128::from_be_bytes(buf);
-        if c &lt;= u128::MAX - rem {
-            return (c % m) as u64; // exact: c is below the largest multiple of max
+        // rem &lt; m &lt;= 2^64, so this cannot wrap.
+        if c &lt;= u128::MAX.wrapping_sub(rem) {
+            return (c % m) as u64;
         }
     }
-    panic!("range derivation failed: both candidates rejected"); // p &lt; 2^-128
+    panic!("range derivation failed: both candidates rejected");
 }</pre>
       <p><small style="color:#94a3b8">This is the function from <span class="inline-code">consumer-example/src/lib.rs</span>; its test asserts the shared vectors used by the contract and both SDKs (e.g. request 7, beta <span class="inline-code">00..1f</span>, max 6 → 4).</small></p>
 
@@ -452,10 +462,12 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
       <h2>Option C — Direct Browser Integration</h2>
       <p>If you prefer not to use the SDK package, you can call the VRF contract directly using the Stellar SDK from a CDN and let the user's wallet sign. This is how the <a class="tx-link" href="../playground/">Playground</a> works. <strong>Never ask users to paste a secret key into a web page</strong>: use a wallet such as <a class="tx-link" href="https://varialwallet.com/" target="_blank" rel="noopener noreferrer">Varial</a> (formerly Freighter), which keeps the key in the extension and shows the user what they are signing.</p>
       <span class="code-label">HTML</span>
-      <pre>&lt;script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17.4.0/dist/stellar-sdk.min.js"&gt;&lt;/script&gt;
-&lt;script src="https://cdn.jsdelivr.net/npm/@stellar/freighter-api@6.0.1/build/index.min.js"&gt;&lt;/script&gt;
+      <pre>&lt;script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17.4.0/dist/stellar-sdk.min.js"
+        integrity="sha384-XFLlFedMV0w1RG+x1e/VrR49BGtuDQzvn5/guUY+sDYOP/+yiKIVgBn8OuTH/eye" crossorigin="anonymous"&gt;&lt;/script&gt;
+&lt;script src="https://cdn.jsdelivr.net/npm/@stellar/freighter-api@6.0.1/build/index.min.js"
+        integrity="sha384-PBwq0JVfqy16Z6jvKJPx93jpStXbwF2oWvsRTODkvE/3hOX5zmLvAuMiKgAaxe2b" crossorigin="anonymous"&gt;&lt;/script&gt;
 &lt;script type="module"&gt;
-  const { TransactionBuilder, Operation, nativeToScVal, rpc, Networks } = StellarSdk;
+  const { TransactionBuilder, Operation, nativeToScVal, scValToNative, rpc, Networks } = StellarSdk;
   const freighter = window.freighterApi;
 
   const CONTRACT   = "<span data-contract>—</span>";
@@ -486,7 +498,17 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
   const signed = await freighter.signTransaction(prepared.toXDR(),
     { networkPassphrase: PASSPHRASE, address });
   if (signed.error) throw new Error(signed.error.message);
-  await server.sendTransaction(TransactionBuilder.fromXDR(signed.signedTxXdr, PASSPHRASE));
+  const sent = await server.sendTransaction(TransactionBuilder.fromXDR(signed.signedTxXdr, PASSPHRASE));
+  if (sent.status === "ERROR") throw new Error("send failed");
+
+  // 4. Wait for the ledger; the return value is the request id (a u64, keep it as BigInt).
+  let res;
+  do {
+    await new Promise((r) =&gt; setTimeout(r, 2000));
+    res = await server.getTransaction(sent.hash);
+  } while (res.status === rpc.Api.GetTransactionStatus.NOT_FOUND);
+  if (res.status !== rpc.Api.GetTransactionStatus.SUCCESS) throw new Error("request failed");
+  const requestId = BigInt(scValToNative(res.returnValue));
 &lt;/script&gt;</pre>
     </div>
 
@@ -921,13 +943,16 @@ fn derive_in_range(env: &amp;Env, request_id: u64, beta: &amp;BytesN&lt;32&gt;, 
           Waiting for oracle fulfillment…
           <br><small style="color:#475569">The oracle generates a BLS-VRF proof (about 10–30 s)</small></div>`;
 
+        // Poll for the whole fulfillment window (100 drand rounds after the
+        // bound round, about 5 min 15 s after the request), not just 2 minutes.
         let fulfilled = false;
-        for (let i = 0; i < 40; i++) {
+        const deadline = Date.now() + 330_000;
+        while (Date.now() < deadline) {
           await sleep(3000);
           fulfilled = await simulate("is_fulfilled", [nativeToScVal(requestId, { type: "u64" })]);
           if (fulfilled) break;
         }
-        if (!fulfilled) throw new Error(`The oracle did not fulfill request ${requestId} in time. After the 5-minute fulfillment window the fee can be refunded with timeout_refund(${requestId}); do not request again for the same draw.`);
+        if (!fulfilled) throw new Error(`The oracle did not fulfill request ${requestId} within its 5-minute fulfillment window. The fee can now be refunded with timeout_refund(${requestId}); do not request again for the same draw.`);
 
         // Current contract signature: derive_random_in_range(request_id, max).
         // The context was bound at request() time; there is no derivation-time
