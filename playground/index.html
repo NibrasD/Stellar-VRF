@@ -219,7 +219,7 @@
     <div class="panel active" id="panel-random">
       <div class="card">
         <h2>Verifiable Random Number</h2>
-        <p>Generates a publicly verifiable random number on-chain using a BLS12-381 VRF and drand. Useful for fair selection, audit sampling or NFT trait assignment. The proof is checked on-chain against the registered oracle and drand keys; the oracle operator remains a trusted party (it can rotate those keys; see the <a class="tx-link" href="https://github.com/NibrasD/Stellar-VRF/blob/main/docs/THREAT_MODEL.md#trust-assumptions" target="_blank" rel="noopener noreferrer">threat model ↗</a>).</p>
+        <p>Generates a publicly verifiable random number on-chain using a BLS12-381 VRF and drand. Useful for fair selection, audit sampling or NFT trait assignment. The proof is checked on-chain against the oracle and drand keys, which are fixed before the drand round exists, so nobody can choose or change the result. The operator can only delay or withhold, and the request is then refunded (see the <a class="tx-link" href="https://github.com/NibrasD/Stellar-VRF/blob/main/docs/V2_SECURITY_MODEL.md" target="_blank" rel="noopener noreferrer">security model ↗</a>).</p>
         <label>From (inclusive)</label>
         <input type="number" id="random-sides" value="1" min="1" />
         <label>To (inclusive)</label>
