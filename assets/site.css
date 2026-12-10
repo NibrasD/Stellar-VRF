@@ -1,0 +1,62 @@
+/* Shared by every page of stellarvrf.dev.
+   Fonts are self-hosted (Geist and Geist Mono, SIL OFL 1.1, see fonts/OFL.txt),
+   so the site loads nothing from a font CDN. */
+
+@font-face {
+  font-family: "Geist";
+  src: url("fonts/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("fonts/GeistMono-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+body {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* Brand mark used in every header. */
+.brand {
+  display: inline-flex; align-items: center; gap: 10px;
+  color: #f8fafc; text-decoration: none;
+  font-weight: 600; letter-spacing: -0.02em;
+}
+.brand-mark { width: 26px; height: 26px; flex: none; display: block; }
+.brand .brand-sub { color: #64748b; font-weight: 500; }
+
+/* Small inline icons in navigation and headings. */
+.ico {
+  width: 16px; height: 16px; flex: none;
+  stroke: currentColor; fill: none; stroke-width: 1.75;
+  stroke-linecap: round; stroke-linejoin: round;
+  vertical-align: -3px;
+}
+
+/* Shared header pieces of the app pages (dashboard, playground, guide). */
+.home-link {
+  -webkit-text-fill-color: initial;
+  display: inline-flex; vertical-align: middle;
+  margin-right: 12px;
+  transition: opacity .15s;
+}
+.home-link:hover { opacity: 0.85; }
+.header h1 { display: flex; align-items: center; }
+nav.site-nav { background: rgba(0,0,0,0.25); }
+nav.site-nav .nav-link { color: #64748b; gap: 7px; }
+nav.site-nav .nav-link:hover { color: #cbd5e1; }
+nav.site-nav .nav-link.active { color: #93c5fd; }
+nav.site-nav .nav-link .ico { width: 15px; height: 15px; }
