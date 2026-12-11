@@ -570,7 +570,7 @@ impl VrfClient {
                 &[encode_scval_u64(request_id), encode_scval_u64(span)],
             )
             .await?;
-        Ok(decode_u64_result(result, request_id)? + min)
+        shift_into_range(decode_u64_result(result, request_id)?, min, span)
     }
 
     /// Like [`Self::derive_random_in_range`], with a short domain separator so
@@ -605,7 +605,7 @@ impl VrfClient {
                 ],
             )
             .await?;
-        Ok(decode_u64_result(result, request_id)? + min)
+        shift_into_range(decode_u64_result(result, request_id)?, min, span)
     }
 
     /// The verified 32-byte beta of a fulfilled request (`get_beta`). Kept by
@@ -1085,6 +1085,24 @@ fn inclusive_span(min: u64, max: u64) -> Result<u64, VrfError> {
              exclusive u64 bound; use derive_random_from_beta() or the raw beta instead"
                 .into(),
         )
+    })
+}
+
+/// Map a contract result in `[0, span)` onto `[min, min + span)`.
+///
+/// The contract only ever returns values below `span`. Anything else means the
+/// RPC answered with a wrong value, so it is refused instead of being shifted
+/// out of the caller's range (or overflowing).
+fn shift_into_range(value: u64, min: u64, span: u64) -> Result<u64, VrfError> {
+    if value >= span {
+        return Err(VrfError::Rpc(format!(
+            "RPC returned an out-of-range value {value} (expected < {span})"
+        )));
+    }
+    min.checked_add(value).ok_or_else(|| {
+        VrfError::Rpc(format!(
+            "RPC returned an out-of-range value {value}: {min} + {value} overflows u64"
+        ))
     })
 }
 
@@ -1847,6 +1865,20 @@ mod tests {
             let v = derive_random_from_beta(&beta, min, max).unwrap();
             assert!(v >= min && v <= max, "{v} outside [{min}, {max}]");
         }
+    }
+
+    #[test]
+    fn test_shift_into_range_rejects_out_of_range_values() {
+        assert_eq!(shift_into_range(0, 10, 5).unwrap(), 10);
+        assert_eq!(shift_into_range(4, 10, 5).unwrap(), 14);
+        // The contract returns values in [0, span); anything else is refused.
+        assert!(shift_into_range(5, 10, 5).is_err());
+        assert!(shift_into_range(u64::MAX, 10, 5).is_err());
+        // Widest span the contract can serve: [1, u64::MAX].
+        let span = inclusive_span(1, u64::MAX).unwrap();
+        assert_eq!(shift_into_range(span - 1, 1, span).unwrap(), u64::MAX);
+        // A value below span that still overflows min + value.
+        assert!(shift_into_range(10, u64::MAX - 5, 20).is_err());
     }
 
     /// The on-chain span sent to `derive_random_in_range` must never overflow.
