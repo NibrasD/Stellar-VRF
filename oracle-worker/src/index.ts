@@ -198,6 +198,18 @@ function fulfillWindowClosed(requiredRound: bigint): boolean {
   return now > requiredRound + BigInt(TIMEOUT_ROUNDS - WINDOW_MARGIN_ROUNDS);
 }
 
+/**
+ * The contract never binds a request to a drand round more than
+ * `MAX_ROUND_OFFSET` (200) rounds past the current one. An event that claims
+ * a round further ahead did not come from a valid request (or the local clock
+ * is badly off), and waiting for it would hold a slot for a long time.
+ */
+const MAX_ROUND_OFFSET = 200n;
+function roundTooFarAhead(requiredRound: bigint): boolean {
+  const now = BigInt(computeCurrentRound(Date.now() / 1000));
+  return requiredRound > now + MAX_ROUND_OFFSET;
+}
+
 async function handleRequest(event: VrfRequestEvent): Promise<void> {
   // Double-check leadership before every request
   if (!isLeader()) {
@@ -220,6 +232,15 @@ async function handleRequest(event: VrfRequestEvent): Promise<void> {
     log.info(
       `Request ${event.requestId} is past its fulfillment window (round ${event.requiredRound} + ` +
         `${TIMEOUT_ROUNDS}); skipping. If still open it can be refunded with timeout_refund().`
+    );
+    return;
+  }
+
+  if (roundTooFarAhead(event.requiredRound)) {
+    log.warn(
+      `Request ${event.requestId} requires drand round ${event.requiredRound}, more than ` +
+        `${MAX_ROUND_OFFSET} rounds past the current round; skipping (check the event source ` +
+        `and the system clock).`
     );
     return;
   }

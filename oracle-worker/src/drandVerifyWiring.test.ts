@@ -33,6 +33,9 @@ vi.mock("./utils.js", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), success: vi.fn() },
 }));
 
+/** Real fetch Responses (a body can be read once, so build one per call). */
+const jsonRes = (v: unknown) => new Response(JSON.stringify(v), { status: 200 });
+
 /** Published quicknet beacon, round 1,000,000 (immutable). */
 const REAL_BEACON = {
   round: 1_000_000,
@@ -59,7 +62,7 @@ describe("fetchDrandBeacon with verification enabled", () => {
   });
 
   it("returns a genuine beacon", async () => {
-    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => REAL_BEACON });
+    mockFetch.mockResolvedValueOnce(jsonRes(REAL_BEACON));
 
     const result = await fetchDrandBeacon(REAL_BEACON.round, 0);
 
@@ -73,7 +76,7 @@ describe("fetchDrandBeacon with verification enabled", () => {
       signature:
         "a1b2c3d4e5f60718293a4b5c6d7e8f901122334455667788990011223344556677889900aabbccddeeff001122334455",
     };
-    mockFetch.mockResolvedValue({ ok: true, json: async () => forged });
+    mockFetch.mockImplementation(async () => jsonRes(forged));
 
     await expect(fetchDrandBeacon(REAL_BEACON.round, 0)).rejects.toThrow(
       DrandVerificationError
@@ -81,7 +84,7 @@ describe("fetchDrandBeacon with verification enabled", () => {
   });
 
   it("refuses a beacon served under the wrong round", async () => {
-    mockFetch.mockResolvedValue({ ok: true, json: async () => REAL_BEACON });
+    mockFetch.mockImplementation(async () => jsonRes(REAL_BEACON));
 
     // Ask for a different round than the relay answers with.
     await expect(fetchDrandBeacon(REAL_BEACON.round + 5, 0)).rejects.toThrow(
@@ -92,8 +95,8 @@ describe("fetchDrandBeacon with verification enabled", () => {
   it("retries a bad beacon (load-balanced relay) and accepts a good one", async () => {
     const bad = { ...REAL_BEACON, signature: "deadbeef" };
     mockFetch
-      .mockResolvedValueOnce({ ok: true, json: async () => bad })
-      .mockResolvedValueOnce({ ok: true, json: async () => REAL_BEACON });
+      .mockResolvedValueOnce(jsonRes(bad))
+      .mockResolvedValueOnce(jsonRes(REAL_BEACON));
 
     const result = await fetchDrandBeacon(REAL_BEACON.round, 3);
 
@@ -102,10 +105,7 @@ describe("fetchDrandBeacon with verification enabled", () => {
   });
 
   it("preserves the verification error type after exhausting retries", async () => {
-    mockFetch.mockResolvedValue({
-      ok: true,
-      json: async () => ({ ...REAL_BEACON, signature: "deadbeef" }),
-    });
+    mockFetch.mockImplementation(async () => jsonRes({ ...REAL_BEACON, signature: "deadbeef" }));
 
     // Distinguishable from ordinary network failure, so alerting can treat a
     // persistently bad relay differently.
