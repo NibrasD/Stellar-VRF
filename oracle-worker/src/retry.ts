@@ -10,14 +10,12 @@
 import { log } from "./utils.js";
 import { recordDrandDelay } from "./metrics.js";
 import { isNonRetryable } from "./fulfillErrors.js";
+import { envInt } from "./envNum.js";
 
-const MAX_RETRIES = parseInt(process.env.MAX_RETRIES || "5", 10);
-const BASE_DELAY_MS = parseInt(process.env.RETRY_BASE_DELAY_MS || "2000", 10);
-const MAX_DELAY_MS = parseInt(process.env.RETRY_MAX_DELAY_MS || "60000", 10);
-const DRAND_LAG_THRESHOLD_ROUNDS = parseInt(
-  process.env.DRAND_LAG_THRESHOLD || "2",
-  10
-);
+const MAX_RETRIES = envInt("MAX_RETRIES", 5, { min: 0, max: 100 });
+const BASE_DELAY_MS = envInt("RETRY_BASE_DELAY_MS", 2000, { min: 0, max: 3_600_000 });
+const MAX_DELAY_MS = envInt("RETRY_MAX_DELAY_MS", 60_000, { min: 0, max: 3_600_000 });
+const DRAND_LAG_THRESHOLD_ROUNDS = envInt("DRAND_LAG_THRESHOLD", 2, { min: 0, max: 100_000 });
 
 /**
  * Retry an async operation with exponential backoff.

@@ -33,6 +33,7 @@ for (const p of candidates) {
 import { Networks } from "@stellar/stellar-sdk";
 import { drandVerificationPolicyError, redisPolicyError } from "./policy.js";
 import { makeKeySet, type OracleKeySet } from "./keys.js";
+import { envInt } from "./envNum.js";
 
 function requireEnv(key: string): string {
   const val = process.env[key];
@@ -124,7 +125,7 @@ export const DELIVER_MAX_RESOURCE_FEE_STROOPS = BigInt(
 );
 
 /** Requests handled at once (waiting for drand / building proofs). Sends stay serialized per account. */
-export const WORKER_CONCURRENCY = Math.max(1, parseInt(optionalEnv("WORKER_CONCURRENCY", "16"), 10));
+export const WORKER_CONCURRENCY = envInt("WORKER_CONCURRENCY", 16, { min: 1, max: 1000 });
 
 // ─── drand ──────────────────────────────────────────────────────────────────
 
