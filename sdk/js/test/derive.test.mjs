@@ -16,6 +16,7 @@ import {
   VrfContractError,
   contractErrorCode,
   toContractError,
+  shiftIntoRange,
 } from "../dist/index.js";
 import { readFileSync } from "node:fs";
 
@@ -91,4 +92,12 @@ test("edge cases", () => {
   assert.throws(() => deriveRangeForDomainFromBeta(beta, 7n, new Uint8Array(MAX_DERIVE_DOMAIN_LEN + 1), 10n));
   assert.ok(deriveRangeForDomainFromBeta(beta, 7n, new Uint8Array(MAX_DERIVE_DOMAIN_LEN), 10n) < 10n);
   assert.throws(() => deriveRangeFromBeta(new Uint8Array(16), 7n, 10n), /32 bytes/);
+});
+
+test("shiftIntoRange: refuses RPC values outside [0, span)", () => {
+  assert.equal(shiftIntoRange(0n, 10n, 5n), 10n);
+  assert.equal(shiftIntoRange(4n, 10n, 5n), 14n);
+  assert.throws(() => shiftIntoRange(5n, 10n, 5n), /out-of-range/);
+  assert.throws(() => shiftIntoRange(-1n, 10n, 5n), /out-of-range/);
+  assert.throws(() => shiftIntoRange(2n ** 64n, 0n, 2n ** 64n - 1n), /out-of-range/);
 });

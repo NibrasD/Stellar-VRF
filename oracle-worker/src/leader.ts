@@ -25,11 +25,19 @@ import { performance } from "perf_hooks";
 import { log } from "./utils.js";
 import { RedisLease } from "./redisLock.js";
 import { withFileMutex } from "./fileMutex.js";
+import { envInt } from "./envNum.js";
 
 const LOCK_FILE = process.env.LEADER_LOCK_FILE || path.join(os.tmpdir(), "vrf-oracle.lock");
-const LOCK_TTL_MS = parseInt(process.env.LEADER_LOCK_TTL_MS || "30000", 10);    // 30s
-const HEARTBEAT_MS = parseInt(process.env.LEADER_HEARTBEAT_MS || "10000", 10); // 10s
-const POLL_MS = parseInt(process.env.LEADER_POLL_MS || "5000", 10);            // 5s
+const MAX_INTERVAL_MS = 3_600_000; // 1 h: anything longer is a typo, not a setting
+const LOCK_TTL_MS = envInt("LEADER_LOCK_TTL_MS", 30_000, { min: 1000, max: MAX_INTERVAL_MS }); // 30s
+const HEARTBEAT_MS = envInt("LEADER_HEARTBEAT_MS", 10_000, { min: 100, max: MAX_INTERVAL_MS }); // 10s
+const POLL_MS = envInt("LEADER_POLL_MS", 5_000, { min: 100, max: MAX_INTERVAL_MS }); // 5s
+if (HEARTBEAT_MS >= LOCK_TTL_MS) {
+  throw new Error(
+    `Invalid LEADER_HEARTBEAT_MS=${HEARTBEAT_MS}: must be < LEADER_LOCK_TTL_MS (${LOCK_TTL_MS}), ` +
+      `or the lease expires between renewals`
+  );
+}
 
 const REDIS_URL = process.env.REDIS_URL || "";
 const REDIS_LOCK_KEY = process.env.LEADER_REDIS_KEY || "vrf-oracle:leader";
@@ -65,19 +73,21 @@ const INSTANCE_TOKEN = crypto.randomBytes(16).toString("hex");
  * acting as leader after the last *confirmed* renewal. Covers clock-rate drift
  * between this host and Redis plus event-loop scheduling delay.
  */
-const LEASE_SAFETY_MS = parseInt(
-  process.env.LEADER_LEASE_SAFETY_MS || String(Math.floor(LOCK_TTL_MS / 5)),
-  10
-);
+const LEASE_SAFETY_MS = envInt("LEADER_LEASE_SAFETY_MS", Math.floor(LOCK_TTL_MS / 5), { min: 0 });
+if (LEASE_SAFETY_MS >= LOCK_TTL_MS) {
+  throw new Error(
+    `Invalid LEADER_LEASE_SAFETY_MS=${LEASE_SAFETY_MS}: must be < LEADER_LOCK_TTL_MS (${LOCK_TTL_MS})`
+  );
+}
 
 /**
  * After voluntarily giving up leadership (e.g. the listener is broken), wait
  * this long before competing again so a healthy standby gets the lease.
  */
-const RELINQUISH_COOLDOWN_MS = parseInt(
-  process.env.LEADER_RELINQUISH_COOLDOWN_MS || String(LOCK_TTL_MS * 2),
-  10
-);
+const RELINQUISH_COOLDOWN_MS = envInt("LEADER_RELINQUISH_COOLDOWN_MS", LOCK_TTL_MS * 2, {
+  min: 0,
+  max: 24 * MAX_INTERVAL_MS,
+});
 
 let state: LeaderState = "unknown";
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;

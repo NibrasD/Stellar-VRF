@@ -21,6 +21,8 @@ import {
   timeOfRound,
   verifyDrandBeacon,
   DrandVerificationError,
+  readCappedBody,
+  DRAND_MAX_BODY_BYTES,
 } from "./drand.js";
 
 // ── Mock configuration ──────────────────────────────────────────────────────
@@ -59,6 +61,10 @@ vi.mock("./utils.js", () => ({
     success: vi.fn(),
   },
 }));
+
+/** Real fetch Responses (a body can be read once, so build one per call). */
+const jsonRes = (v: unknown) => new Response(JSON.stringify(v), { status: 200 });
+const textRes = (t: string, status: number) => new Response(t, { status });
 
 // ── Pure function tests ─────────────────────────────────────────────────────
 
@@ -179,10 +185,7 @@ describe("fetchDrandBeacon", () => {
 
   it("returns beacon data on successful first fetch", async () => {
     const beacon = { round: 42, randomness: "abcd", signature: "1234567890abcdef1234" };
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => beacon,
-    });
+    mockFetch.mockResolvedValueOnce(jsonRes(beacon));
 
     const result = await fetchDrandBeacon(42, 0);
 
@@ -193,8 +196,8 @@ describe("fetchDrandBeacon", () => {
   it("retries on HTTP 404 and succeeds on second attempt", async () => {
     const beacon = { round: 10, randomness: "ff", signature: "aa11223344556677aabb" };
     mockFetch
-      .mockResolvedValueOnce({ ok: false, status: 404, text: async () => "not found" })
-      .mockResolvedValueOnce({ ok: true, json: async () => beacon });
+      .mockResolvedValueOnce(textRes("not found", 404))
+      .mockResolvedValueOnce(jsonRes(beacon));
 
     const result = await fetchDrandBeacon(10, 3);
 
@@ -205,9 +208,9 @@ describe("fetchDrandBeacon", () => {
   it("retries on HTTP 503 and succeeds on third attempt", async () => {
     const beacon = { round: 20, randomness: "ee", signature: "bb22334455667788ccdd" };
     mockFetch
-      .mockResolvedValueOnce({ ok: false, status: 503, text: async () => "unavailable" })
-      .mockResolvedValueOnce({ ok: false, status: 503, text: async () => "unavailable" })
-      .mockResolvedValueOnce({ ok: true, json: async () => beacon });
+      .mockResolvedValueOnce(textRes("unavailable", 503))
+      .mockResolvedValueOnce(textRes("unavailable", 503))
+      .mockResolvedValueOnce(jsonRes(beacon));
 
     const result = await fetchDrandBeacon(20, 5);
 
@@ -216,7 +219,7 @@ describe("fetchDrandBeacon", () => {
   });
 
   it("throws after exhausting all retries on persistent 404", async () => {
-    mockFetch.mockResolvedValue({ ok: false, status: 404, text: async () => "not found" });
+    mockFetch.mockImplementation(async () => textRes("not found", 404));
 
     await expect(fetchDrandBeacon(99, 2)).rejects.toThrow(
       "drand API error 404: not found"
@@ -229,7 +232,7 @@ describe("fetchDrandBeacon", () => {
     const beacon = { round: 5, randomness: "dd", signature: "cc33445566778899eeff" };
     mockFetch
       .mockRejectedValueOnce(new Error("ECONNREFUSED"))
-      .mockResolvedValueOnce({ ok: true, json: async () => beacon });
+      .mockResolvedValueOnce(jsonRes(beacon));
 
     const result = await fetchDrandBeacon(5, 3);
 
@@ -248,11 +251,7 @@ describe("fetchDrandBeacon", () => {
   });
 
   it("throws on non-retryable HTTP errors (e.g. 500) with maxRetries=0", async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: false,
-      status: 500,
-      text: async () => "internal server error",
-    });
+    mockFetch.mockResolvedValueOnce(textRes("internal server error", 500));
 
     await expect(fetchDrandBeacon(3, 0)).rejects.toThrow(
       /drand API error 500|Failed to fetch drand round 3/
@@ -262,7 +261,7 @@ describe("fetchDrandBeacon", () => {
 
   it("uses AbortSignal.timeout in fetch calls", async () => {
     const beacon = { round: 1, randomness: "aa", signature: "1122334455667788aabb" };
-    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => beacon });
+    mockFetch.mockResolvedValueOnce(jsonRes(beacon));
 
     await fetchDrandBeacon(1, 0);
 
@@ -302,11 +301,12 @@ describe("waitAndFetchBeacon", () => {
     // Round 101 → timestamp = 1_000_000 + (101-1)*3 = 1_000_300
     // Mock Date.now() to return a time BEFORE round 101
     const beforeRoundTime = 1_000_290; // 10 seconds before round 101
+    const beacon = { round: 101, randomness: "ff", signature: "aabbccdd11223344eeff" };
+    // Build the Response before Math.floor is mocked (its constructor uses it).
+    mockFetch.mockResolvedValueOnce(jsonRes(beacon));
     vi.spyOn(Date, "now").mockReturnValue(beforeRoundTime * 1000);
     vi.spyOn(Math, "floor").mockReturnValueOnce(beforeRoundTime);
 
-    const beacon = { round: 101, randomness: "ff", signature: "aabbccdd11223344eeff" };
-    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => beacon });
 
     const result = await waitAndFetchBeacon(101);
 
@@ -323,11 +323,12 @@ describe("waitAndFetchBeacon", () => {
     // Round 10 → timestamp = 1_000_000 + (10-1)*3 = 1_000_027
     // Mock Date.now() to return time AFTER round 10
     const afterRoundTime = 1_000_050; // 23 seconds after round 10
+    const beacon = { round: 10, randomness: "ee", signature: "1122aabb3344ccdd5566" };
+    // Build the Response before Math.floor is mocked (its constructor uses it).
+    mockFetch.mockResolvedValueOnce(jsonRes(beacon));
     vi.spyOn(Date, "now").mockReturnValue(afterRoundTime * 1000);
     vi.spyOn(Math, "floor").mockReturnValueOnce(afterRoundTime);
 
-    const beacon = { round: 10, randomness: "ee", signature: "1122aabb3344ccdd5566" };
-    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => beacon });
 
     const result = await waitAndFetchBeacon(10);
 
@@ -437,5 +438,44 @@ describe("verifyDrandBeacon", () => {
     expect(() =>
       verifyDrandBeacon({ ...REAL_BEACON, randomness: "00".repeat(32) })
     ).not.toThrow();
+  });
+});
+
+// ── Response body cap ───────────────────────────────────────────────────────
+
+describe("readCappedBody", () => {
+  it("returns a body within the cap", async () => {
+    expect(await readCappedBody(new Response("hello"), 16)).toBe("hello");
+  });
+
+  it("refuses a declared Content-Length over the cap", async () => {
+    const res = new Response("x", { headers: { "content-length": String(DRAND_MAX_BODY_BYTES + 1) } });
+    await expect(readCappedBody(res)).rejects.toThrow(/too large: Content-Length/);
+  });
+
+  it("stops reading a streamed body that goes past the cap", async () => {
+    let pulled = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled++;
+        controller.enqueue(new Uint8Array(1024)); // endless, no Content-Length
+      },
+    });
+    await expect(readCappedBody(new Response(stream), 4096)).rejects.toThrow(/body exceeds 4096 bytes/);
+    expect(pulled).toBeLessThan(16);
+  });
+
+  it("makes fetchDrandBeacon treat an oversized body as a failed fetch", async () => {
+    const mockFetch = vi.fn().mockImplementation(
+      async () => new Response("x".repeat(DRAND_MAX_BODY_BYTES + 1), { status: 200 })
+    );
+    vi.stubGlobal("fetch", mockFetch);
+    try {
+      const { fetchDrandBeacon } = await import("./drand.js");
+      await expect(fetchDrandBeacon(42, 1)).rejects.toThrow(/too large/);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -24,6 +24,8 @@
  * lose + regain leadership within one poll interval and two loops ran at once.
  */
 
+import { envInt } from "./envNum.js";
+
 export interface SupervisorDeps {
   /** Run one listener session. Resolve = clean stop, reject = crash. */
   runSession: (isCurrent: () => boolean) => Promise<void>;
@@ -49,10 +51,10 @@ export interface SupervisorOptions {
 }
 
 export const DEFAULT_SUPERVISOR_OPTIONS: SupervisorOptions = {
-  maxRestarts: parseInt(process.env.LISTENER_MAX_RESTARTS || "5", 10),
-  restartWindowMs: parseInt(process.env.LISTENER_RESTART_WINDOW_MS || "600000", 10), // 10 min
-  baseBackoffMs: parseInt(process.env.LISTENER_RESTART_BASE_MS || "2000", 10),
-  maxBackoffMs: parseInt(process.env.LISTENER_RESTART_MAX_MS || "60000", 10),
+  maxRestarts: envInt("LISTENER_MAX_RESTARTS", 5, { min: 0, max: 1000 }),
+  restartWindowMs: envInt("LISTENER_RESTART_WINDOW_MS", 600_000, { min: 1, max: 86_400_000 }), // 10 min
+  baseBackoffMs: envInt("LISTENER_RESTART_BASE_MS", 2000, { min: 0, max: 3_600_000 }),
+  maxBackoffMs: envInt("LISTENER_RESTART_MAX_MS", 60_000, { min: 0, max: 3_600_000 }),
 };
 
 export class ListenerSupervisor {

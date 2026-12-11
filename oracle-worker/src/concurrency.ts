@@ -15,12 +15,17 @@
  * overlap.
  */
 
-/** Run `fn` over `items` with at most `limit` in flight. Never rejects: `fn` must handle its own errors. */
+/**
+ * Run `fn` over `items` with at most `limit` (>= 1) in flight. Never rejects
+ * for a valid limit: `fn` must handle its own errors. A non-finite limit throws:
+ * it used to start no runners at all, so every item was silently skipped.
+ */
 export async function mapLimit<T>(
   items: readonly T[],
   limit: number,
   fn: (item: T) => Promise<void>
 ): Promise<void> {
+  if (!Number.isFinite(limit)) throw new RangeError(`mapLimit: limit must be a finite number, got ${limit}`);
   const width = Math.max(1, Math.floor(limit));
   let next = 0;
   const runners = Array.from({ length: Math.min(width, items.length) }, async () => {

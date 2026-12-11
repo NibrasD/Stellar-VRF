@@ -194,6 +194,45 @@ export function roundTimestamp(round: number): number {
 }
 
 /**
+ * Largest drand relay response body the worker reads. A beacon is about 300
+ * bytes of JSON, so 64 KiB leaves plenty of room while keeping an untrusted
+ * relay from making the worker buffer an arbitrarily large body.
+ */
+export const DRAND_MAX_BODY_BYTES = 64 * 1024;
+
+/**
+ * Read a response body as text, refusing more than `maxBytes`: the
+ * Content-Length header is checked first when present, and the streamed body
+ * is cancelled as soon as it goes past the cap (Content-Length may be absent
+ * or wrong). An oversized body throws, which counts as a failed fetch.
+ */
+export async function readCappedBody(
+  res: Response,
+  maxBytes = DRAND_MAX_BODY_BYTES
+): Promise<string> {
+  const declared = res.headers.get("content-length");
+  if (declared !== null && Number(declared) > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`drand response too large: Content-Length ${declared} > ${maxBytes} bytes`);
+  }
+  if (res.body === null) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw new Error(`drand response too large: body exceeds ${maxBytes} bytes`);
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
+/**
  * Fetch a specific drand round from the API.
  * Retries up to `maxRetries` times with exponential backoff.
  */
@@ -208,7 +247,7 @@ export async function fetchDrandBeacon(
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
       if (res.ok) {
-        const data = (await res.json()) as DrandBeacon;
+        const data = JSON.parse(await readCappedBody(res)) as DrandBeacon;
 
         // Verify BEFORE returning: an untrusted relay must not be able to make
         // the worker build (and pay to submit) a proof over a forged beacon.
@@ -236,7 +275,7 @@ export async function fetchDrandBeacon(
         }
       }
 
-      throw new Error(`drand API error ${res.status}: ${await res.text()}`);
+      throw new Error(`drand API error ${res.status}: ${await readCappedBody(res)}`);
     } catch (err: unknown) {
       // A verification failure is retried (api.drand.sh is load-balanced, so a
       // different node may answer correctly), but it is surfaced loudly and the

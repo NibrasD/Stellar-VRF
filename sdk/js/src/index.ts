@@ -276,7 +276,7 @@ export class VrfClient {
       nativeToScVal(requestId, { type: "u64" }),
       nativeToScVal(span, { type: "u64" }),
     ]);
-    return BigInt(result as string | number | bigint) + min;
+    return shiftIntoRange(BigInt(result as string | number | bigint), min, span);
   }
 
   /**
@@ -303,13 +303,13 @@ export class VrfClient {
       nativeToScVal(domain, { type: "bytes" }),
       nativeToScVal(span, { type: "u64" }),
     ]);
-    return BigInt(result as string | number | bigint) + min;
+    return shiftIntoRange(BigInt(result as string | number | bigint), min, span);
   }
 
   /** The verified 32-byte beta (`get_beta`). Survives `cleanup_proof()`. */
   async getBeta(requestId: bigint): Promise<Uint8Array> {
     const result = await this.simulate("get_beta", [nativeToScVal(requestId, { type: "u64" })]);
-    return toUint8Array(result);
+    return fixedBytes(result, 32, "beta");
   }
 
   /**
@@ -405,7 +405,7 @@ export class VrfClient {
       const native = scValToNative(e.value) as unknown[];
       return {
         requestId: BigInt(native[0] as bigint),
-        betaOutput: native[1] as Uint8Array,
+        betaOutput: fixedBytes(native[1], 32, "fulfill event beta"),
         // V2: (request_id, beta, epoch_id)
         epochId: native.length >= 3 ? Number(native[2]) : 1,
         ledger: e.ledger,
@@ -495,11 +495,11 @@ export class VrfClient {
     const obj = raw as Record<string, unknown>;
     return {
       requestId,
-      alphaSeed: toUint8Array(obj["alpha_seed"]),
-      gammaPoint: toUint8Array(obj["gamma_point"]),
-      betaOutput: toUint8Array(obj["beta_output"]),
+      alphaSeed: fixedBytes(obj["alpha_seed"], 32, "alpha_seed"),
+      gammaPoint: fixedBytes(obj["gamma_point"], 96, "gamma_point"),
+      betaOutput: fixedBytes(obj["beta_output"], 32, "beta_output"),
       drandRound: BigInt(obj["drand_round"] as string | number | bigint),
-      drandSignature: toUint8Array(obj["drand_signature"]),
+      drandSignature: fixedBytes(obj["drand_signature"], 96, "drand_signature"),
     };
   }
 }
@@ -515,6 +515,27 @@ function toUint8Array(v: unknown): Uint8Array {
     return new Uint8Array(v as ArrayLike<number>);
   }
   throw new Error(`Cannot convert ${typeof v} to Uint8Array`);
+}
+
+/** Convert to bytes and require exactly `len` of them (fixed-size contract fields). */
+function fixedBytes(v: unknown, len: number, field: string): Uint8Array {
+  const b = toUint8Array(v);
+  if (b.length !== len) {
+    throw new Error(`RPC returned ${b.length} bytes for ${field}; expected exactly ${len}`);
+  }
+  return b;
+}
+
+/**
+ * Map a contract result in [0, span) onto [min, min + span). The contract only
+ * returns values below `span`; anything else is a wrong RPC answer and is
+ * refused instead of being shifted out of the caller's range.
+ */
+export function shiftIntoRange(value: bigint, min: bigint, span: bigint): bigint {
+  if (value < 0n || value >= span) {
+    throw new Error(`RPC returned an out-of-range value ${value} (expected 0 <= value < ${span})`);
+  }
+  return min + value;
 }
 
 // ── Offline derivation (byte-for-byte identical to the contract) ─────────────

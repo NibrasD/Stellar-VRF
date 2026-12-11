@@ -28,11 +28,23 @@ import { readAccountAuth, multisigProblems } from "./v2_admin_multisig.mjs";
 const NET = (process.env.NETWORK ?? "testnet").toLowerCase();
 const RPC = process.env.SOROBAN_RPC_URL || (NET === "mainnet" ? "https://mainnet.sorobanrpc.com" : "https://soroban-testnet.stellar.org");
 const CONTRACT = process.env.CONTRACT_ADDRESS;
-const MIN_XLM = Number(process.env.MONITOR_MIN_OPERATOR_XLM ?? "20");
-const MIN_CHANNEL_XLM = Number(process.env.MONITOR_MIN_CHANNEL_XLM ?? "5");
+/** A non-negative number from the environment, or `fallback` when unset. A typo
+ * must not become NaN: every comparison with NaN is false, so the alert would
+ * silently never fire. */
+function envNumber(name, fallback) {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  const value = raw.trim() === "" ? NaN : Number(raw);
+  if (!Number.isFinite(value) || value < 0) {
+    throw new Error(`Invalid ${name}=${JSON.stringify(raw)}: expected a non-negative number`);
+  }
+  return value;
+}
+const MIN_XLM = envNumber("MONITOR_MIN_OPERATOR_XLM", 20);
+const MIN_CHANNEL_XLM = envNumber("MONITOR_MIN_CHANNEL_XLM", 5);
 const CHANNELS = (process.env.MONITOR_CHANNELS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 for (const c of CHANNELS) if (!/^G[A-Z2-7]{55}$/.test(c)) throw new Error("MONITOR_CHANNELS takes public keys (G…) only; never put a secret here");
-const MIN_TTL_DAYS = Number(process.env.MONITOR_MIN_TTL_DAYS ?? "14");
+const MIN_TTL_DAYS = envNumber("MONITOR_MIN_TTL_DAYS", 14);
 const EXPECT = new Set((process.env.MONITOR_EXPECT ?? "").split(",").map((s) => s.trim()).filter(Boolean));
 const LEDGERS_PER_DAY = 17280;
 void Networks;
