@@ -33,16 +33,6 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           cargo +stable install --locked cargo-scout-audit
-      # Scout builds its detectors with dylint, whose build script clones
-      # rust-lang/rust-clippy and checks out a branch named `master`. That
-      # repository's branch is now `main`, so the build fails ("revspec
-      # 'master' not found"). Until Scout/dylint is fixed upstream, give it a
-      # local mirror whose checked-out branch is called `master`.
-      - name: Work around the rust-clippy branch rename
-        run: |
-          git clone --quiet https://github.com/rust-lang/rust-clippy "$RUNNER_TEMP/rust-clippy"
-          git -C "$RUNNER_TEMP/rust-clippy" checkout --quiet -B master
-          git config --global url."file://$RUNNER_TEMP/rust-clippy".insteadOf https://github.com/rust-lang/rust-clippy
       - name: Run Scout on the VRF contract
         working-directory: soroban-contract
         run: |
