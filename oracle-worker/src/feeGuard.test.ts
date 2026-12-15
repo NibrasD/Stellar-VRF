@@ -465,3 +465,36 @@ describe("configuration parsing", () => {
   });
 });
 
+
+describe("V2 fee changes (execute_fee_change)", () => {
+  it("re-reads FeeAmount after the cache window: a fee lowered to 0 stops counting as paid", async () => {
+    let amount = 2n * COST;
+    const { guard, advance } = setup({ feeAmountCacheMs: 60_000 }, { readFeeAmount: vi.fn(async () => amount) });
+    expect(await guard.check(1n, MALLORY)).toMatchObject({ allow: true, funding: "paid" });
+    amount = 0n;
+    advance(60_000);
+    expect(await guard.check(2n, MALLORY)).toMatchObject({ allow: true, funding: "budget" });
+  });
+
+  it("prices a request by the fee it escrowed, not by the current FeeAmount", async () => {
+    const own = new Map<bigint, bigint | null>([[1n, 0n], [2n, 2n * COST]]);
+    const { guard } = setup(
+      {},
+      {
+        readFeeAmount: vi.fn(async () => 2n * COST),
+        readRequestFee: vi.fn(async (id: bigint) => own.get(id) ?? null),
+      }
+    );
+    // Opened before a raise, at fee 0: not paid even though FeeAmount is now high.
+    expect(await guard.check(1n, MALLORY)).toMatchObject({ allow: true, funding: "budget" });
+    expect(await guard.check(2n, MALLORY)).toMatchObject({ allow: true, funding: "paid" });
+    // Unknown per-request fee: falls back to FeeAmount.
+    expect(await guard.check(3n, MALLORY)).toMatchObject({ allow: true, funding: "paid" });
+  });
+
+  it("checkBalanceFloor refuses a send that would cross the floor", async () => {
+    const { guard } = setup({}, { readBalance: vi.fn(async () => 5n * XLM + 100n) });
+    expect(await guard.checkBalanceFloor(100n)).toEqual({ ok: true });
+    expect(await guard.checkBalanceFloor(101n)).toMatchObject({ ok: false });
+  });
+});

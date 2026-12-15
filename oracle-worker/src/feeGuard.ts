@@ -64,6 +64,8 @@ export interface FeeGuardOptions {
   allowlist: ReadonlySet<string>;
   /** How long a balance reading is reused at admission (ms). */
   balanceCacheMs: number;
+  /** How long a `FeeAmount` reading is reused (ms). It can change in V2. */
+  feeAmountCacheMs?: number;
   /** Contract ID of the native XLM SAC on this network. */
   nativeTokenId: string;
 }
@@ -71,6 +73,12 @@ export interface FeeGuardOptions {
 export interface FeeGuardDeps {
   /** On-chain `FeeAmount` (smallest unit of the fee token). */
   readFeeAmount: () => Promise<bigint>;
+  /**
+   * Fee escrowed for one open request (`RequestFee(id)`), or null if absent.
+   * V2 can change `FeeAmount` (`execute_fee_change`), and each request keeps
+   * the fee it paid, so this is what a request is actually worth.
+   */
+  readRequestFee?: (requestId: bigint) => Promise<bigint | null>;
   /** On-chain `FeeToken` contract ID. */
   readFeeToken: () => Promise<string>;
   /** Oracle account native balance, in stroops. */
@@ -185,12 +193,14 @@ export function feeGuardOptionsFromEnv(
     unpaidBudgetStroops,
     allowlist,
     balanceCacheMs: parseInt(env.FEE_GUARD_BALANCE_CACHE_MS ?? "15000", 10),
+    feeAmountCacheMs: 60_000,
     nativeTokenId,
   };
 }
 
 export class FeeGuard {
-  private feeInfo: { amount: bigint; token: string } | null = null;
+  private feeToken: string | null = null;
+  private feeAmount: { value: bigint; at: number } | null = null;
   private pending = new Map<string, PendingUnknown>();
   private balance: { value: bigint; at: number } | null = null;
 
@@ -215,7 +225,7 @@ export class FeeGuard {
     }
 
     // b. Paid by the on-chain fee, only if it is denominated in XLM.
-    const fee = await this.getFeeInfo();
+    const fee = await this.getFeeInfo(requestId);
     if (fee && fee.token === this.opts.nativeTokenId && fee.amount >= cost) {
       // Don't start drand/proof work if paid sends can't be authorized anyway.
       let atRisk: bigint;
@@ -283,7 +293,7 @@ export class FeeGuard {
    * If either doesn't fit, nothing is reserved and nothing must be sent.
    * Report how the send ended with `settleSend()`.
    */
-  async authorizeSend(funding: Funding, maxFeeStroops: bigint, id?: string): Promise<SendDecision> {
+  async authorizeSend(funding: Funding, maxFeeStroops: bigint, id?: string, requestId?: bigint): Promise<SendDecision> {
     let balance: bigint;
     try {
       balance = await this.getBalance(true); // fresh: money is about to move
@@ -302,7 +312,7 @@ export class FeeGuard {
     // skip the ledgers entirely, so failing paid sends were unbounded.
     let covered = 0n;
     if (funding === "paid") {
-      const fee = await this.getFeeInfo();
+      const fee = await this.getFeeInfo(requestId);
       const onChain = fee && fee.token === this.opts.nativeTokenId ? fee.amount : 0n;
       covered = onChain < maxFeeStroops ? onChain : maxFeeStroops;
     }
@@ -436,6 +446,23 @@ export class FeeGuard {
     }
   }
 
+  /**
+   * Balance floor only (fresh read), for a send that draws on no budget, such
+   * as the best-effort deliver(). Fails closed if the balance can't be read.
+   */
+  async checkBalanceFloor(maxFeeStroops: bigint): Promise<{ ok: true } | { ok: false; reason: string }> {
+    let balance: bigint;
+    try {
+      balance = await this.getBalance(true);
+    } catch (err) {
+      return { ok: false, reason: `could not read oracle balance (${errMsg(err)}); failing closed` };
+    }
+    if (balance - maxFeeStroops < this.opts.minBalanceStroops) {
+      return { ok: false, reason: floorReason(balance, maxFeeStroops, this.opts.minBalanceStroops) };
+    }
+    return { ok: true };
+  }
+
   /** Forget the cached balance, e.g. after a submission changed it. */
   invalidateBalance(): void {
     this.balance = null;
@@ -452,13 +479,27 @@ export class FeeGuard {
     return value;
   }
 
-  /** FeeToken/FeeAmount are immutable after init(), so a successful read is cached forever. */
-  private async getFeeInfo(): Promise<{ amount: bigint; token: string } | null> {
-    if (this.feeInfo) return this.feeInfo;
+  /**
+   * The fee a request pays, and its token. `FeeToken` never changes, so it is
+   * cached forever. `FeeAmount` can (V2 `execute_fee_change`), and an open
+   * request keeps the fee it escrowed, so the request's own `RequestFee(id)`
+   * is used when it can be read; the current `FeeAmount` (re-read after
+   * `feeAmountCacheMs`) is the fallback.
+   */
+  private async getFeeInfo(requestId?: bigint): Promise<{ amount: bigint; token: string } | null> {
     try {
-      const [amount, token] = await Promise.all([this.deps.readFeeAmount(), this.deps.readFeeToken()]);
-      this.feeInfo = { amount, token };
-      return this.feeInfo;
+      if (this.feeToken === null) this.feeToken = await this.deps.readFeeToken();
+      const token = this.feeToken;
+      if (requestId !== undefined && this.deps.readRequestFee) {
+        const own = await this.deps.readRequestFee(requestId).catch(() => null);
+        if (own !== null) return { amount: own, token };
+      }
+      const now = this.deps.now();
+      const ttl = this.opts.feeAmountCacheMs ?? 60_000;
+      if (!this.feeAmount || now - this.feeAmount.at >= ttl) {
+        this.feeAmount = { value: await this.deps.readFeeAmount(), at: now };
+      }
+      return { amount: this.feeAmount.value, token };
     } catch {
       return null; // unknown → treated as unpaid (the conservative choice)
     }

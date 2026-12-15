@@ -102,6 +102,30 @@ export async function signOperatorAuth(
   return [await authorizeEntry(entry, operator, validUntilLedger, networkPassphrase)];
 }
 
+/**
+ * Same rule as `signOperatorAuth`, for a fulfill() the operator sends itself:
+ * its authorization rides on the envelope signature (source-account
+ * credentials), so every entry the simulation returned must authorize exactly
+ * this fulfill() call and nothing else. Exported for tests.
+ */
+export function checkSourceAccountAuth(
+  entries: readonly xdr.SorobanAuthorizationEntry[],
+  requestId: bigint,
+  proofScVal: xdr.ScVal
+): void {
+  const refuse = (why: string) =>
+    new FulfillTerminalError(`refusing to sign fulfill(${requestId}): ${why}`, "unexpected_auth_entry", false);
+  if (entries.length > 1) throw refuse(`expected at most 1 auth entry, the simulation returned ${entries.length}`);
+  const expected = Buffer.from(expectedFulfillInvocation(requestId, proofScVal).toXDR());
+  for (const entry of entries) {
+    const type = (entry.credentials as unknown as { type: string }).type;
+    if (type !== "sorobanCredentialsSourceAccount") throw refuse(`unexpected credential type ${type}`);
+    if (!expected.equals(Buffer.from(entry.rootInvocation.toXDR()))) {
+      throw refuse("the entry does not authorize exactly this fulfill() call");
+    }
+  }
+}
+
 /** Identifies one send, so its fee reservation can be settled by outcome. */
 export interface SentTx {
   hash: string;
@@ -219,6 +243,9 @@ export async function submitFulfillment(
         const signed = await signOperatorAuth(simulated.result?.auth ?? [], signer, validUntil, requestId, proofScVal);
         tx = build(signed);
         simulated = await server.simulateTransaction(tx);
+      }
+      if (!viaChannel && rpc.Api.isSimulationSuccess(simulated)) {
+        checkSourceAccountAuth(simulated.result?.auth ?? [], requestId, proofScVal);
       }
       if (rpc.Api.isSimulationError(simulated)) {
         // Contract panics (already fulfilled, bad proof, …) are terminal.

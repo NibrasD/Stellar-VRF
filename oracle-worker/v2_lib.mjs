@@ -17,9 +17,12 @@ import { bls12_381 } from "@noble/curves/bls12-381";
 import {
   Address,
   Keypair,
+  StrKey,
   TransactionBuilder,
   authorizeEntry,
+  hash,
   rpc,
+  xdr,
 } from "@stellar/stellar-sdk";
 
 export const POP_DOMAIN = "STELLAR_VRF_BLS_POP_V2";
@@ -39,11 +42,67 @@ export function parseBlsSecret(secretHex) {
   return sk;
 }
 
-/** A fresh random BLS secret (hex), for key generation. */
+/**
+ * A fresh random BLS secret (hex), for key generation. Rejection sampling:
+ * a 255-bit candidate is kept only if it is below the group order, so every
+ * scalar is equally likely (reducing 256 random bits mod r would not be).
+ */
 export function randomBlsSecret() {
+  const r = bls12_381.fields.Fr.ORDER;
   for (;;) {
-    const sk = BigInt("0x" + crypto.randomBytes(32).toString("hex")) % bls12_381.fields.Fr.ORDER;
-    if (sk > 1n) return sk.toString(16).padStart(64, "0");
+    const bytes = crypto.randomBytes(32);
+    bytes[0] &= 0x7f; // r < 2^255
+    const sk = BigInt("0x" + bytes.toString("hex"));
+    if (sk > 1n && sk < r) return sk.toString(16).padStart(64, "0");
+  }
+}
+
+/** XDR of the authorized invocation `contract.fn(args)` with no sub-invocations. */
+export function contractCallInvocation(contractId, fn, args) {
+  return new xdr.SorobanAuthorizedInvocation({
+    function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+      new xdr.InvokeContractArgs({ contractAddress: new Address(contractId).toScAddress(), functionName: fn, args })
+    ),
+    subInvocations: [],
+  }).toXDR();
+}
+
+/**
+ * What a contract deployment may authorize: the create call itself, or the
+ * new contract's constructor with exactly these arguments (whichever the host
+ * records as the root), with no sub-invocations.
+ */
+export function deploymentInvocations(networkPassphrase, deployer, salt, wasmHash, constructorArgs) {
+  const contractIdPreimage = xdr.ContractIdPreimage.contractIdPreimageFromAddress(
+    new xdr.ContractIdPreimageFromAddress({ address: new Address(deployer).toScAddress(), salt })
+  );
+  const preimage = xdr.HashIdPreimage.envelopeTypeContractId(
+    new xdr.HashIdPreimageContractId({ networkId: hash(Buffer.from(networkPassphrase)), contractIdPreimage })
+  );
+  const contractId = StrKey.encodeContract(hash(preimage.toXDR()));
+  const create = new xdr.SorobanAuthorizedInvocation({
+    function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeCreateContractV2HostFn(
+      new xdr.CreateContractArgsV2({
+        contractIdPreimage,
+        executable: xdr.ContractExecutable.contractExecutableWasm(wasmHash),
+        constructorArgs,
+      })
+    ),
+    subInvocations: [],
+  }).toXDR();
+  return [create, contractCallInvocation(contractId, "__constructor", constructorArgs)];
+}
+
+/** Throws unless every entry authorizes exactly one of `allowedRoots` (XDR buffers). */
+export function checkAuthEntries(entries, allowedRoots, label) {
+  for (const entry of entries) {
+    const root = Buffer.from(entry.rootInvocation.toXDR());
+    if (!allowedRoots.some((ok) => Buffer.from(ok).equals(root))) {
+      throw new Error(
+        `${label}: refusing to sign an authorization entry that does not match this call ` +
+          `(the RPC returned an unexpected invocation)`
+      );
+    }
   }
 }
 
@@ -84,10 +143,19 @@ export function adminSigners() {
  * re-simulate with the signed entries, then either sign + submit with the
  * admin signers or print the XDR for external signing.
  *
- * @param buildTx   (auth?) => Transaction   builds the tx (source = admin)
- * @param authKeys  Map<G-address, Keypair>  keys for address-credential entries
+ * Nothing from the RPC is signed on faith: every authorization entry (the
+ * admin's source-account entries included) must authorize exactly one of
+ * `allowedRoots`, the XDR invocations this call is expected to need (see
+ * `contractCallInvocation` / `deploymentInvocations`).
+ *
+ * @param buildTx      (auth?) => Transaction   builds the tx (source = admin)
+ * @param authKeys     Map<G-address, Keypair>  keys for address-credential entries
+ * @param allowedRoots Buffer[]                 expected root invocations (XDR)
  */
-export async function simulateSignSubmit(server, networkPassphrase, buildTx, authKeys, { label }) {
+export async function simulateSignSubmit(server, networkPassphrase, buildTx, authKeys, { label, allowedRoots }) {
+  if (!Array.isArray(allowedRoots) || allowedRoots.length === 0) {
+    throw new Error(`${label}: allowedRoots is required`);
+  }
   // record_allow_nonroot: the operator's require_auth() in the constructor is
   // not the root of the invocation (the root is the deployer's create-contract
   // call). The network accepts such entries; plain recording mode refuses to
@@ -98,6 +166,7 @@ export async function simulateSignSubmit(server, networkPassphrase, buildTx, aut
   const validUntil = latest + 100;
 
   const entries = sim1.result?.auth ?? [];
+  checkAuthEntries(entries, allowedRoots, label);
   const signed = [];
   for (const entry of entries) {
     // stellar-sdk v17 XDR objects are plain data (no accessor methods).
@@ -118,6 +187,7 @@ export async function simulateSignSubmit(server, networkPassphrase, buildTx, aut
   const sim2 = await server.simulateTransaction(tx2);
   if (rpc.Api.isSimulationError(sim2)) throw new Error(`${label}: re-simulation failed: ${sim2.error}`);
   const prepared = rpc.assembleTransaction(tx2, sim2).build();
+  checkAuthEntries(prepared.operations[0]?.auth ?? [], allowedRoots, label);
 
   const admins = adminSigners();
   if (admins.length === 0) {

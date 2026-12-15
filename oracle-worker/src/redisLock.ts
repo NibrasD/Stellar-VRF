@@ -55,6 +55,7 @@ export class RedisClient {
   private connecting: Promise<void> | null = null;
   private host: string;
   private port: number;
+  private username: string | null;
   private password: string | null;
   private useTls: boolean;
   private timeoutMs: number;
@@ -65,6 +66,9 @@ export class RedisClient {
     const u = new URL(url);
     this.host = u.hostname;
     this.port = u.port ? parseInt(u.port, 10) : 6379;
+    // redis://user:pass@host uses a Redis 6+ ACL user; redis://:pass@host the
+    // legacy single password (AUTH with one argument also works before 6).
+    this.username = u.username ? decodeURIComponent(u.username) : null;
     this.password = u.password ? decodeURIComponent(u.password) : null;
     this.useTls = u.protocol === "rediss:";
     this.timeoutMs = timeoutMs;
@@ -78,7 +82,9 @@ export class RedisClient {
         try {
           // Safe to call rawCommand directly: connect() only ever runs inside a
           // queued command, so nothing else is using the socket yet.
-          if (this.password) await this.rawCommand(["AUTH", this.password]);
+          if (this.password) {
+            await this.rawCommand(this.username ? ["AUTH", this.username, this.password] : ["AUTH", this.password]);
+          }
           resolve();
         } catch (e) {
           this.destroySocket();
