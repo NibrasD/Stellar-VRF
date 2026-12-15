@@ -203,6 +203,7 @@ standby is in [`docs/HA_DEPLOYMENT.md`](docs/HA_DEPLOYMENT.md).
 |---|---|
 | [`docs/V2_SECURITY_MODEL.md`](docs/V2_SECURITY_MODEL.md) | trust model, roles, fee, errors, rules for consumers, key rotation |
 | [`docs/SECURITY_REVIEW_V2.md`](docs/SECURITY_REVIEW_V2.md) | internal review: findings, fixes, Testnet evidence |
+| [`docs/SECURITY_REVIEW_2026-12.md`](docs/SECURITY_REVIEW_2026-12.md) | AI-assisted adversarial review (2026-12), checked and fixed in 3.0.1 |
 | [`docs/MAINNET_LAUNCH.md`](docs/MAINNET_LAUNCH.md) | launch checklist and incident quick reference |
 | [`docs/CONSUMER_AUTHORIZATION.md`](docs/CONSUMER_AUTHORIZATION.md) | what a consumer contract must do |
 | [`docs/HA_DEPLOYMENT.md`](docs/HA_DEPLOYMENT.md) | primary + standby workers |
