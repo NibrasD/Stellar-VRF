@@ -102,7 +102,8 @@ console.log("Random roll:", roll);
 | `rpcUrl` | `string` | Soroban RPC URL |
 | `networkPassphrase` | `string` | Stellar network passphrase |
 | `keypair` | `Keypair` | Keypair for signing transactions |
-| `maxFee` | `string?` | Max fee in stroops (default: `"1000000"`) |
+| `maxFee` | `string?` | Inclusion fee bid in stroops (default: `"1000000"`) |
+| `maxTotalFee` | `string?` | Refuse to sign a transaction whose total fee (bid + resource fee) is above this, in stroops (default: `"5000000"`) |
 | `allowHttp` | `boolean?` | Allow a plaintext `http://` RPC to a non-loopback host (default `false`). `rpcUrl` must otherwise be `https://`; `http://localhost` is always allowed. |
 
 ### Methods
