@@ -37,7 +37,7 @@ import crypto from "crypto";
 import { fileURLToPath } from "url";
 import dotenv from "dotenv";
 import { Account, Address, Keypair, Networks, Operation, nativeToScVal, rpc } from "@stellar/stellar-sdk";
-import { blsPublicKey, newBuilder, simulateSignSubmit } from "./v2_lib.mjs";
+import { blsPublicKey, deploymentInvocations, newBuilder, simulateSignSubmit } from "./v2_lib.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const NET = (process.env.NETWORK ?? "testnet").toLowerCase();
@@ -183,7 +183,10 @@ const out = await simulateSignSubmit(
   CFG.passphrase,
   build,
   new Map([[OPERATOR.publicKey(), OPERATOR]]),
-  { label: "deploy" }
+  {
+    label: "deploy",
+    allowedRoots: deploymentInvocations(CFG.passphrase, ADMIN, salt, wasmHash, constructorArgs),
+  }
 );
 if (out) {
   const ret = out.result.returnValue;

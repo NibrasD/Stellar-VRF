@@ -123,6 +123,15 @@ export const AUTO_DELIVER = optionalEnv("AUTO_DELIVER", "true").toLowerCase() !=
 export const DELIVER_MAX_RESOURCE_FEE_STROOPS = BigInt(
   optionalEnv("DELIVER_MAX_RESOURCE_FEE_STROOPS", "300000")
 );
+/**
+ * Inclusion fee bid of a deliver() transaction, in stroops. Separate from
+ * TX_FEE (0.1 XLM, sized so fulfill() lands under surge pricing): deliver() is
+ * best effort, so its worst-case total stays at this plus
+ * DELIVER_MAX_RESOURCE_FEE_STROOPS (0.01 + 0.03 XLM by default).
+ */
+export const DELIVER_INCLUSION_FEE_STROOPS = BigInt(
+  envInt("DELIVER_INCLUSION_FEE_STROOPS", 100_000, { min: 100, max: 10_000_000 })
+);
 
 /** Requests handled at once (waiting for drand / building proofs). Sends stay serialized per account. */
 export const WORKER_CONCURRENCY = envInt("WORKER_CONCURRENCY", 16, { min: 1, max: 1000 });

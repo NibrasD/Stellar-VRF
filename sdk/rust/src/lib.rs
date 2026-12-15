@@ -499,6 +499,38 @@ fn to_base64(data: &[u8]) -> String {
     out
 }
 
+/// Refuse a plaintext `http://` RPC URL to a non-loopback host: results read
+/// over it can be forged in transit. `http://` to `localhost` / `127.0.0.1` /
+/// `[::1]` (a local node) is allowed, as in the JS SDK.
+pub fn check_rpc_url(rpc_url: &str) -> Result<(), VrfError> {
+    let lower = rpc_url.to_ascii_lowercase();
+    if lower.starts_with("https://") {
+        return Ok(());
+    }
+    if let Some(rest) = lower.strip_prefix("http://") {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let host_port = authority.rsplit('@').next().unwrap_or("");
+        let host = if host_port.starts_with('[') {
+            host_port
+                .split(']')
+                .next()
+                .map(|h| format!("{h}]"))
+                .unwrap_or_default()
+        } else {
+            host_port.split(':').next().unwrap_or("").to_string()
+        };
+        if matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]") {
+            return Ok(());
+        }
+        return Err(VrfError::Rpc(format!(
+            "refusing plaintext http:// RPC to non-loopback host {host}; use https://"
+        )));
+    }
+    Err(VrfError::Rpc(format!(
+        "unsupported RPC URL scheme: {rpc_url}"
+    )))
+}
+
 // ── VRF Client ───────────────────────────────────────────────────────────────
 
 /// High-level async client for the Stellar VRF Oracle.
@@ -515,7 +547,12 @@ impl VrfClient {
     pub fn new(config: VrfClientConfig) -> Self {
         Self {
             config,
-            http: reqwest::Client::new(),
+            // A stalled RPC must not hang a call forever.
+            http: reqwest::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(10))
+                .timeout(std::time::Duration::from_secs(30))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new()),
         }
     }
 
@@ -795,6 +832,7 @@ impl VrfClient {
             params,
         };
 
+        check_rpc_url(self.config.network.rpc_url())?;
         let resp: JsonRpcResponse = self
             .http
             .post(self.config.network.rpc_url())
@@ -1326,10 +1364,23 @@ mod tests {
     }
 
     #[test]
+    fn test_rpc_url_requires_https_except_loopback() {
+        assert!(check_rpc_url("https://soroban.stellar.org").is_ok());
+        assert!(check_rpc_url("http://localhost:8000/soroban/rpc").is_ok());
+        assert!(check_rpc_url("http://127.0.0.1:8000").is_ok());
+        assert!(check_rpc_url("http://[::1]:8000").is_ok());
+        assert!(check_rpc_url("http://rpc.example.com").is_err());
+        assert!(check_rpc_url("http://localhost.evil.com").is_err());
+        assert!(check_rpc_url("http://user@evil.com").is_err());
+        assert!(check_rpc_url("ftp://x").is_err());
+    }
+
+    #[test]
     fn test_contract_errors_match_the_contract_source() {
         let src = include_str!("../../../soroban-contract/src/lib.rs");
         let start = src.find("pub enum Error {").unwrap();
-        let body = &src[start..start + src[start..].find("}\n").unwrap()];
+        // "\n}" also matches a CRLF checkout ("\r\n}"), unlike "}\n".
+        let body = &src[start..start + src[start..].find("\n}").unwrap()];
         let mut from_rust: Vec<(u32, String)> = Vec::new();
         for line in body.lines() {
             let line = line.trim();

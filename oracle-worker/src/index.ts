@@ -30,6 +30,7 @@ import {
   readFeeToken,
   readOracleBalance,
   readRequester,
+  readRequestFee,
   readEpoch,
   readRequestEpoch,
   hasPendingCallback,
@@ -105,6 +106,7 @@ const feeGuard = new FeeGuard(
   {
     readFeeAmount: () => readFeeAmount(feeGuardServer),
     readFeeToken: () => readFeeToken(feeGuardServer),
+    readRequestFee: (id) => readRequestFee(feeGuardServer, id),
     readBalance: () => readOracleBalance(feeGuardServer),
     readRequester: (id) => readRequester(feeGuardServer, id),
     ledger: spendLedger,
@@ -407,7 +409,7 @@ async function handleRequest(event: VrfRequestEvent): Promise<void> {
           if (sendAttempts.isExhausted(event.requestId)) {
             return sendAttempts.tryReserve(event.requestId); // yields the refusal reason
           }
-          const gate = await feeGuard.authorizeSend(sendFunding, maxFee, sendId);
+          const gate = await feeGuard.authorizeSend(sendFunding, maxFee, sendId, event.requestId);
           if (!gate.ok) return gate;
           const cap = sendAttempts.tryReserve(event.requestId);
           const reservation = gate.reservation;
@@ -443,8 +445,12 @@ async function handleRequest(event: VrfRequestEvent): Promise<void> {
       if (pendingCb) {
         const payer = ORACLE_KEYS[0].stellar;
         await accountLocks.run(payer.publicKey(), () =>
-          deliverBestEffort(server, event.requestId, payer, DELIVER_MAX_RESOURCE_FEE_STROOPS)
+          deliverBestEffort(server, event.requestId, payer, DELIVER_MAX_RESOURCE_FEE_STROOPS, {
+            isLeader,
+            checkFunds: (maxFee) => feeGuard.checkBalanceFloor(maxFee),
+          })
         );
+        feeGuard.invalidateBalance();
       }
     }
   } catch (err) {

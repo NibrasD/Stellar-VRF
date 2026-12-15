@@ -13,6 +13,9 @@ COPY src/ ./src/
 # Build TypeScript
 RUN npm run build
 
+# Only production dependencies go into the runtime image.
+RUN npm prune --omit=dev --ignore-scripts
+
 # ── Production image ─────────────────────────────────────────────────────────
 # Node 22 is required: @stellar/stellar-sdk v17 declares "engines.node": ">=22.12.0".
 FROM node:22-alpine

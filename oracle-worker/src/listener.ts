@@ -232,6 +232,14 @@ export async function readRequester(server: rpc.Server, id: bigint): Promise<str
   return Address.fromScVal((entry.val as any).contractData.val).toString();
 }
 
+/** Fee escrowed for an open request (`DataKey::RequestFee(id)`), or null if absent. */
+export async function readRequestFee(server: rpc.Server, id: bigint): Promise<bigint | null> {
+  const res = await server.getLedgerEntries(requestEntryKey("RequestFee", id));
+  const entry = res.entries[0];
+  if (!entry) return null;
+  return BigInt(scValToNative((entry.val as any).contractData.val) as bigint | number | string);
+}
+
 /** Native XLM balance of the oracle account, in stroops. */
 export async function readOracleBalance(server: rpc.Server): Promise<bigint> {
   const account = await server.getAccountEntry(ORACLE_PUBLIC_KEY);

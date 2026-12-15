@@ -36,7 +36,14 @@ export interface VrfClientConfig {
   rpcUrl: string;
   networkPassphrase: string;
   keypair: Keypair;
+  /** Inclusion fee bid, in stroops (default "1000000"). */
   maxFee?: string;
+  /**
+   * Upper bound on the whole transaction fee (inclusion bid plus the resource
+   * fee the simulation asks for), in stroops. The client refuses to sign
+   * above it. Default "5000000" (0.5 XLM).
+   */
+  maxTotalFee?: string;
   /**
    * Allow a plain `http://` RPC URL to a non-loopback host. Off by default: the
    * client signs and submits transactions, and a plaintext RPC can be
@@ -44,6 +51,65 @@ export interface VrfClientConfig {
    * `localhost` / `127.0.0.1` / `::1` (a local node) is always allowed.
    */
   allowHttp?: boolean;
+}
+
+/** XDR of `contract.fn(args)` as an authorized invocation with the given sub-invocations. */
+function contractCall(
+  contractId: string,
+  fn: string,
+  args: xdr.ScVal[],
+  subInvocations: xdr.SorobanAuthorizedInvocation[] = []
+): xdr.SorobanAuthorizedInvocation {
+  return new xdr.SorobanAuthorizedInvocation({
+    function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+      new xdr.InvokeContractArgs({ contractAddress: new Address(contractId).toScAddress(), functionName: fn, args })
+    ),
+    subInvocations,
+  });
+}
+
+/**
+ * Throw unless every authorization entry is one the VRF call `fn(args)`
+ * needs from `signer`:
+ *  - `deliver`: none at all (it runs the consumer's `on_vrf`);
+ *  - `request`: exactly `request(args)`, optionally with one fee-token
+ *    `transfer(signer, contract, amount)` under it;
+ *  - anything else: exactly `fn(args)` with nothing under it.
+ * Exported for tests.
+ */
+export function checkAuthEntries(
+  fn: string,
+  contractId: string,
+  args: xdr.ScVal[],
+  signer: string,
+  entries: readonly xdr.SorobanAuthorizationEntry[]
+): void {
+  const refuse = (why: string) => new Error(`${fn}: refusing to sign: ${why}`);
+  if (fn === "deliver" && entries.length > 0) {
+    throw refuse(`deliver() needs no authorization, the simulation asks for ${entries.length} (consumer on_vrf)`);
+  }
+  if (entries.length > 1) throw refuse(`expected at most 1 authorization entry, got ${entries.length}`);
+  for (const entry of entries) {
+    const root = entry.rootInvocation;
+    const bare = new xdr.SorobanAuthorizedInvocation({ function: root.function, subInvocations: [] });
+    if (!Buffer.from(bare.toXDR()).equals(Buffer.from(contractCall(contractId, fn, args).toXDR()))) {
+      throw refuse("the authorization is not for exactly this call");
+    }
+    const subs = root.subInvocations;
+    if (subs.length === 0) continue;
+    if (fn !== "request" || subs.length !== 1) throw refuse("unexpected nested authorization");
+    const sub = subs[0];
+    const f = sub.function as unknown as { contractFn?: { functionName: unknown; args: xdr.ScVal[] } };
+    const call = f.contractFn;
+    if (!call || String(call.functionName) !== "transfer" || sub.subInvocations.length !== 0 || call.args.length !== 3) {
+      throw refuse("the nested authorization is not a single fee transfer");
+    }
+    const from = Address.fromScVal(call.args[0]).toString();
+    const to = Address.fromScVal(call.args[1]).toString();
+    if (from !== signer || to !== contractId) {
+      throw refuse("the nested fee transfer is not from this account to the VRF contract");
+    }
+  }
 }
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
@@ -91,7 +157,7 @@ export class VrfClient {
   private config: Required<VrfClientConfig>;
 
   constructor(config: VrfClientConfig) {
-    this.config = { maxFee: "1000000", allowHttp: false, ...config };
+    this.config = { maxFee: "1000000", maxTotalFee: "5000000", allowHttp: false, ...config };
     const allowHttp = checkRpcUrl(config.rpcUrl, this.config.allowHttp);
     this.server = new rpc.Server(config.rpcUrl, { allowHttp });
   }
@@ -462,7 +528,19 @@ export class VrfClient {
       throw toContractError(fnName, typeof sim.error === "string" ? sim.error : JSON.stringify(sim.error));
     }
 
+    // Nothing from the RPC is signed on faith. The envelope signature also
+    // authorizes every source-account auth entry, and `deliver()` runs
+    // consumer code, so only the authorizations this call needs may pass.
+    checkAuthEntries(fnName, this.config.contractId, args, this.config.keypair.publicKey(), sim.result?.auth ?? []);
     const prepared = rpc.assembleTransaction(tx, sim).build();
+    const attached = (prepared.operations[0] as { auth?: xdr.SorobanAuthorizationEntry[] }).auth ?? [];
+    checkAuthEntries(fnName, this.config.contractId, args, this.config.keypair.publicKey(), attached);
+    const totalFee = BigInt(prepared.fee);
+    if (totalFee > BigInt(this.config.maxTotalFee)) {
+      throw new Error(
+        `${fnName}: transaction fee ${totalFee} stroops exceeds maxTotalFee ${this.config.maxTotalFee}; not signing`
+      );
+    }
     prepared.sign(this.config.keypair);
 
     const sent = await this.server.sendTransaction(prepared);

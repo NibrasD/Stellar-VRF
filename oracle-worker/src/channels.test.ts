@@ -23,7 +23,7 @@ vi.mock("./config.js", () => ({
 
 import { Address, Keypair, authorizeInvocation, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { SourcePool, parseChannelSecrets } from "./channels.js";
-import { buildProofScVal, expectedFulfillInvocation, signOperatorAuth } from "./fulfiller.js";
+import { buildProofScVal, checkSourceAccountAuth, expectedFulfillInvocation, signOperatorAuth } from "./fulfiller.js";
 import { FulfillTerminalError } from "./fulfillErrors.js";
 
 describe("parseChannelSecrets", () => {
@@ -197,5 +197,44 @@ describe("signOperatorAuth — the operator signs only its own exact fulfill()",
     await expect(sign([])).rejects.toThrow(/exactly 1 auth entry/);
     const e = await entryFor(good(), operator, false);
     await expect(sign([e, e])).rejects.toThrow(/exactly 1 auth entry/);
+  });
+});
+
+describe("checkSourceAccountAuth — a fulfill() the operator sends itself", () => {
+  const proofScVal = buildProofScVal({
+    alphaSeed: Buffer.alloc(32, 1),
+    gammaPoint: Buffer.alloc(96, 2),
+    betaOutput: Buffer.alloc(32, 3),
+    drandRound: 99n,
+    drandSignature: Buffer.alloc(96, 4),
+  } as Parameters<typeof buildProofScVal>[0]);
+  const ID = 42n;
+  const sourceEntry = (invocation: xdr.SorobanAuthorizedInvocation) =>
+    new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+      rootInvocation: invocation,
+    });
+
+  it("accepts no entry, or one source-account entry for exactly this fulfill()", () => {
+    expect(() => checkSourceAccountAuth([], ID, proofScVal)).not.toThrow();
+    const ok = sourceEntry(expectedFulfillInvocation(ID, proofScVal));
+    expect(() => checkSourceAccountAuth([ok], ID, proofScVal)).not.toThrow();
+  });
+
+  it("refuses anything else the RPC returns", () => {
+    const transfer = new xdr.SorobanAuthorizedInvocation({
+      function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+        new xdr.InvokeContractArgs({
+          contractAddress: new Address(CONTRACT).toScAddress(),
+          functionName: "transfer",
+          args: [],
+        })
+      ),
+      subInvocations: [],
+    });
+    expect(() => checkSourceAccountAuth([sourceEntry(transfer)], ID, proofScVal)).toThrow(FulfillTerminalError);
+    const ok = sourceEntry(expectedFulfillInvocation(ID, proofScVal));
+    expect(() => checkSourceAccountAuth([ok, ok], ID, proofScVal)).toThrow(/at most 1/);
+    expect(() => checkSourceAccountAuth([ok], ID + 1n, proofScVal)).toThrow(/exactly this fulfill/);
   });
 });

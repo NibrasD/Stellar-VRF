@@ -26,7 +26,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import dotenv from "dotenv";
 import { Account, Address, Keypair, Networks, Operation, nativeToScVal, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { blsPublicKey, newBuilder, popSignature, randomBlsSecret, simulateSignSubmit } from "./v2_lib.mjs";
+import { blsPublicKey, contractCallInvocation, newBuilder, popSignature, randomBlsSecret, simulateSignSubmit } from "./v2_lib.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const NET = (process.env.NETWORK ?? "testnet").toLowerCase();
@@ -61,7 +61,10 @@ async function adminCall(fn, args, authKeys = new Map()) {
     newBuilder(new Account(ADMIN, seq), PASSPHRASE)
       .addOperation(Operation.invokeContractFunction({ contract: CONTRACT, function: fn, args, ...(auth ? { auth } : {}) }))
       .build();
-  const out = await simulateSignSubmit(server, PASSPHRASE, build, authKeys, { label: fn });
+  const out = await simulateSignSubmit(server, PASSPHRASE, build, authKeys, {
+    label: fn,
+    allowedRoots: [contractCallInvocation(CONTRACT, fn, args)],
+  });
   if (out) console.log(`${fn}: ${out.hash}`);
 }
 
