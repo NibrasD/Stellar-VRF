@@ -347,8 +347,10 @@ impl VrfSamplingContract {
     /// Before the expiry window the VRF contract's `timeout_refund()` requires
     /// the *requester's* authorization, and the requester of a callback
     /// request is this contract, hence this entrypoint. (After expiry anyone
-    /// can trigger the refund; the fee still comes back here.) Admin-only, and
-    /// it fails until the timeout window has passed.
+    /// can trigger the refund; the fee still comes back here.) Admin-only.
+    /// It works at once if the request's key epoch was revoked
+    /// (`emergency_refund()`), and otherwise fails until the timeout window
+    /// has passed.
     pub fn refund_sample(env: Env, caller: Address, sample_id: u64) {
         caller.require_auth();
         let admin: Address = env
@@ -373,11 +375,21 @@ impl VrfSamplingContract {
             soroban_sdk::vec![&env, sample_id.into_val(&env)],
         );
         if !already_refunded {
-            env.invoke_contract::<()>(
+            // A request of a revoked key epoch can be refunded at once with
+            // `emergency_refund()`; it fails (and changes nothing) for any
+            // other request, which then waits for `timeout_refund()`.
+            let emergency = env.try_invoke_contract::<(), soroban_sdk::Error>(
                 &vrf_contract,
-                &Symbol::new(&env, "timeout_refund"),
+                &Symbol::new(&env, "emergency_refund"),
                 soroban_sdk::vec![&env, sample_id.into_val(&env)],
             );
+            if !matches!(emergency, Ok(Ok(()))) {
+                env.invoke_contract::<()>(
+                    &vrf_contract,
+                    &Symbol::new(&env, "timeout_refund"),
+                    soroban_sdk::vec![&env, sample_id.into_val(&env)],
+                );
+            }
         }
         if env
             .storage()
@@ -501,7 +513,20 @@ mod test {
             env.storage().persistent().get(&id).unwrap_or(false)
         }
         pub fn timeout_refund(env: Env, id: u64) {
+            if env.storage().instance().has(&symbol_short!("early")) {
+                panic!("TimeoutNotReached");
+            }
             env.storage().persistent().set(&id, &true);
+        }
+        pub fn emergency_refund(env: Env, id: u64) {
+            if !env.storage().instance().has(&symbol_short!("revoked")) {
+                panic!("EpochNotRevoked");
+            }
+            env.storage().persistent().set(&id, &true);
+        }
+        /// Test knobs: still inside the timeout window / the epoch was revoked.
+        pub fn set_flag(env: Env, flag: Symbol) {
+            env.storage().instance().set(&flag, &true);
         }
     }
 
@@ -578,6 +603,22 @@ mod test {
         // Refunding twice does not push the counter below zero.
         t.c.refund_sample(&t.admin, &a);
         assert_eq!(t.c.pending_samples(), 0);
+    }
+
+    #[test]
+    fn refund_of_a_revoked_epoch_does_not_wait_for_the_timeout() {
+        let t = setup();
+        let vrf = MockVrfClient::new(&t.env, &t.vrf);
+        let a = t.c.request_sample(&t.admin, &10);
+        vrf.set_flag(&symbol_short!("early"));
+        // Not revoked, still inside the timeout window: nothing to refund yet.
+        assert!(t.c.try_refund_sample(&t.admin, &a).is_err());
+        assert_eq!(t.c.pending_samples(), 1);
+        // Revoked: refunded at once through emergency_refund().
+        vrf.set_flag(&symbol_short!("revoked"));
+        t.c.refund_sample(&t.admin, &a);
+        assert_eq!(t.c.pending_samples(), 0);
+        assert!(vrf.is_refunded(&a));
     }
 
     #[test]
