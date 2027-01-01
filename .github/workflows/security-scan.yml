@@ -29,10 +29,16 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Scout's build script installs dylint-link with Scout's own, older nightly
+      # (rustc 1.92) and without a lockfile, so a new release of any dependency
+      # that needs a newer rustc breaks the install. `fallback` makes Cargo pick
+      # the newest versions that the compiler in use supports.
       - name: Install Scout
+        env:
+          CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
         run: |
           rustup toolchain install stable --profile minimal
-          cargo +stable install --locked cargo-scout-audit
+          cargo +stable install --locked cargo-scout-audit --version 0.3.19
       - name: Run Scout on the VRF contract
         working-directory: soroban-contract
         run: |
