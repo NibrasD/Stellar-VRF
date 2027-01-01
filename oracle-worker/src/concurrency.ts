@@ -9,36 +9,98 @@
  * users' requests past the window.
  *
  * Now the waiting (drand round, proof) runs concurrently, bounded by
- * `mapLimit`, and only the on-chain submission is serialized, per signing
+ * `TaskPool`, and only the on-chain submission is serialized, per signing
  * account, by `KeyedMutex`: a Stellar account's transactions must use
  * consecutive sequence numbers, so two sends from one account must not
  * overlap.
+ *
+ * The pool runs in the background: submitting work never waits for it. The
+ * listener therefore keeps polling while earlier requests are still being
+ * handled, and one slow request delays nobody else (finding L-3 in
+ * docs/SECURITY_REVIEW_2026-12.md).
  */
 
+export type SubmitResult = "accepted" | "duplicate";
+
 /**
- * Run `fn` over `items` with at most `limit` (>= 1) in flight. Never rejects
- * for a valid limit: `fn` must handle its own errors. A non-finite limit throws:
- * it used to start no runners at all, so every item was silently skipped.
+ * Background work with at most `limit` tasks in flight; the rest wait in FIFO
+ * order. `submit()` returns at once. A key that is already queued or running is
+ * not added twice, so the event listener and reconciliation can both offer the
+ * same request.
+ *
+ * The queue lives in memory only. That is safe here because every listener
+ * session starts by rediscovering open requests from the chain.
  */
-export async function mapLimit<T>(
-  items: readonly T[],
-  limit: number,
-  fn: (item: T) => Promise<void>
-): Promise<void> {
-  if (!Number.isFinite(limit)) throw new RangeError(`mapLimit: limit must be a finite number, got ${limit}`);
-  const width = Math.max(1, Math.floor(limit));
-  let next = 0;
-  const runners = Array.from({ length: Math.min(width, items.length) }, async () => {
-    while (next < items.length) {
-      const item = items[next++];
-      try {
-        await fn(item);
-      } catch {
-        // fn is expected to log; one failing item must not stop the others.
+export class TaskPool {
+  private readonly width: number;
+  private readonly keys = new Set<string>();
+  private readonly waiting: Array<{ key: string; fn: () => Promise<void> }> = [];
+  private active = 0;
+  private idleWaiters: Array<() => void> = [];
+
+  constructor(limit: number, private readonly onError: (key: string, err: unknown) => void = () => {}) {
+    if (!Number.isFinite(limit)) throw new RangeError(`TaskPool: limit must be a finite number, got ${limit}`);
+    this.width = Math.max(1, Math.floor(limit));
+  }
+
+  /** Tasks waiting for a free slot (not counting the ones running). */
+  get queued(): number {
+    return this.waiting.length;
+  }
+
+  get running(): number {
+    return this.active;
+  }
+
+  submit(key: string, fn: () => Promise<void>): SubmitResult {
+    if (this.keys.has(key)) return "duplicate";
+    this.keys.add(key);
+    this.waiting.push({ key, fn });
+    this.pump();
+    return "accepted";
+  }
+
+  /**
+   * Forget the tasks that have not started. Called when a listener session
+   * begins: work queued by an older session would only check that its session is
+   * over and return, while its key kept the new session from adding the request.
+   */
+  dropQueued(): number {
+    const dropped = this.waiting.splice(0);
+    for (const { key } of dropped) this.keys.delete(key);
+    return dropped.length;
+  }
+
+  /** Resolves once nothing is queued or running. */
+  onIdle(): Promise<void> {
+    if (this.active === 0 && this.waiting.length === 0) return Promise.resolve();
+    return new Promise((resolve) => this.idleWaiters.push(resolve));
+  }
+
+  private pump(): void {
+    while (this.active < this.width && this.waiting.length > 0) {
+      const task = this.waiting.shift()!;
+      this.active++;
+      void this.runTask(task);
+    }
+  }
+
+  private async runTask({ key, fn }: { key: string; fn: () => Promise<void> }): Promise<void> {
+    try {
+      await fn();
+    } catch (err) {
+      this.onError(key, err); // one failing task must not stop the others
+    } finally {
+      this.active--;
+      this.keys.delete(key);
+      this.pump();
+      if (this.active === 0 && this.waiting.length === 0) {
+        const waiters = this.idleWaiters;
+        this.idleWaiters = [];
+        for (const wake of waiters) wake();
       }
     }
-  });
-  await Promise.all(runners);
+  }
 }
 
 /** FIFO mutual exclusion per key (e.g. per signing account). */
