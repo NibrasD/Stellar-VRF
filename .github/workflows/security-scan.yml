@@ -29,16 +29,27 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Scout's build script installs dylint-link with Scout's own, older nightly
-      # (rustc 1.92) and without a lockfile, so a new release of any dependency
-      # that needs a newer rustc breaks the install. `fallback` makes Cargo pick
-      # the newest versions that the compiler in use supports.
+      # Scout's build script installs the latest dylint-link with Scout's own,
+      # older nightly (rustc 1.92) and without a lockfile, so a new release of any
+      # dependency that needs a newer rustc breaks the install (dylint-link 6.8.0
+      # did, through cargo-platform 0.3.5). Only that one line of the build script
+      # is changed here, to a fixed dylint-link with its own lockfile.
       - name: Install Scout
         env:
-          CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
+          SCOUT_VERSION: 0.3.19
+          SCOUT_SHA256: 0ec8dce4ccbbe2c8e168c5fd0bbf75e8dd38a933f8f84b096714ef54e8a92b78
+          DYLINT_LINK_VERSION: 6.7.0
         run: |
           rustup toolchain install stable --profile minimal
-          cargo +stable install --locked cargo-scout-audit --version 0.3.19
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o scout.crate "https://static.crates.io/crates/cargo-scout-audit/cargo-scout-audit-$SCOUT_VERSION.crate"
+          echo "$SCOUT_SHA256  scout.crate" | sha256sum -c -
+          tar xzf scout.crate
+          cd "cargo-scout-audit-$SCOUT_VERSION"
+          [ "$(grep -cF '.arg("dylint-link")' build.rs)" = 1 ]
+          sed -i "s/\.arg(\"dylint-link\")/.args([\"--locked\", \"dylint-link@$DYLINT_LINK_VERSION\"])/" build.rs
+          grep -F "dylint-link@$DYLINT_LINK_VERSION" build.rs
+          cargo +stable install --locked --path .
       - name: Run Scout on the VRF contract
         working-directory: soroban-contract
         run: |

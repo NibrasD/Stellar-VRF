@@ -195,8 +195,8 @@ checking numeric settings at startup.
 The weekly Scout run of 2026-12-28 failed while *installing* Scout, before it
 analyzed anything: Scout's build script installs `dylint-link` without a
 lockfile, and a new release of one of its dependencies needed a newer compiler
-than the one Scout uses. The workflow now makes Cargo choose versions that the
-compiler supports.
+than the one Scout uses. The workflow now installs a fixed `dylint-link` version
+with its own lockfile.
 
 ### Dependency advisory in axios (2027-01)
 
