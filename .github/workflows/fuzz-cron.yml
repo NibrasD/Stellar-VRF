@@ -22,7 +22,7 @@ jobs:
   weekly-fuzz:
     name: Weekly Deep Fuzzing Campaign
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 240 # up to 30 min for each of the 6 targets, plus the build
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
