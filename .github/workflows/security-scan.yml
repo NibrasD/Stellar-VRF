@@ -31,30 +31,36 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Scout's build script installs the latest dylint-link with Scout's own,
       # older nightly (rustc 1.92) and without a lockfile, so a new release of any
-      # dependency that needs a newer rustc breaks the install (dylint-link 6.8.0
-      # did, through cargo-platform 0.3.5). Only that one line of the build script
-      # is changed here, to a fixed dylint-link with its own lockfile.
+      # dependency that needs a newer rustc breaks it (dylint-link 6.8.0 did,
+      # through cargo-platform 0.3.5). The script runs twice: when Scout is
+      # installed, and when Scout builds its driver at run time. Both use the one
+      # checkout below (--scout-source), at a fixed commit of release/0.3.19,
+      # where only that line is changed, to a fixed dylint-link with its lockfile.
       - name: Install Scout
         env:
-          SCOUT_VERSION: 0.3.19
-          SCOUT_SHA256: 0ec8dce4ccbbe2c8e168c5fd0bbf75e8dd38a933f8f84b096714ef54e8a92b78
+          SCOUT_COMMIT: 15166918b9d50b3e8dc4bd3d84f37e04e0ded6fe
+          SCOUT_TOOLCHAIN: nightly-2025-09-18
           DYLINT_LINK_VERSION: 6.7.0
         run: |
           rustup toolchain install stable --profile minimal
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o scout.crate "https://static.crates.io/crates/cargo-scout-audit/cargo-scout-audit-$SCOUT_VERSION.crate"
-          echo "$SCOUT_SHA256  scout.crate" | sha256sum -c -
-          tar xzf scout.crate
-          cd "cargo-scout-audit-$SCOUT_VERSION"
+          git init -q "$RUNNER_TEMP/scout-src"
+          cd "$RUNNER_TEMP/scout-src"
+          git fetch -q --depth 1 https://github.com/CoinFabrik/scout-audit.git "$SCOUT_COMMIT"
+          git checkout -q FETCH_HEAD
+          [ "$(git rev-parse HEAD)" = "$SCOUT_COMMIT" ]
+          cd apps/cargo-scout-audit/crates/cargo-scout-audit
           [ "$(grep -cF '.arg("dylint-link")' build.rs)" = 1 ]
           sed -i "s/\.arg(\"dylint-link\")/.args([\"--locked\", \"dylint-link@$DYLINT_LINK_VERSION\"])/" build.rs
           grep -F "dylint-link@$DYLINT_LINK_VERSION" build.rs
           cargo +stable install --locked --path .
+          # Scout hides the compiler output of this build, so do it here first.
+          cd ../scout-driver
+          cargo "+$SCOUT_TOOLCHAIN" build --release --locked
       - name: Run Scout on the VRF contract
         working-directory: soroban-contract
         run: |
           set +e
-          cargo +stable scout-audit --output-format md --output-path "$RUNNER_TEMP/scout-vrf-contract.md" 2>&1 | tee "$RUNNER_TEMP/scout-vrf-contract.log"
+          cargo +stable scout-audit --scout-source "$RUNNER_TEMP/scout-src" --output-format md --output-path "$RUNNER_TEMP/scout-vrf-contract.md" 2>&1 | tee "$RUNNER_TEMP/scout-vrf-contract.log"
           echo "scout exit code: ${PIPESTATUS[0]}"
           test -s "$RUNNER_TEMP/scout-vrf-contract.md" || { echo "::error::Scout produced no report for the VRF contract"; exit 1; }
           # The summary row reads: | crate | Analyzed | critical | medium | minor | enhancement |
@@ -67,7 +73,7 @@ jobs:
         working-directory: consumer-example
         run: |
           set +e
-          cargo +stable scout-audit --output-format md --output-path "$RUNNER_TEMP/scout-consumer-example.md" 2>&1 | tee "$RUNNER_TEMP/scout-consumer-example.log"
+          cargo +stable scout-audit --scout-source "$RUNNER_TEMP/scout-src" --output-format md --output-path "$RUNNER_TEMP/scout-consumer-example.md" 2>&1 | tee "$RUNNER_TEMP/scout-consumer-example.log"
           echo "scout exit code: ${PIPESTATUS[0]}"
           test -s "$RUNNER_TEMP/scout-consumer-example.md" || { echo "::error::Scout produced no report for the consumer example"; exit 1; }
           # The summary row reads: | crate | Analyzed | critical | medium | minor | enhancement |
@@ -90,7 +96,9 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: scout-reports
-          path: ${{ runner.temp }}/scout-*
+          path: |
+            ${{ runner.temp }}/scout-*.md
+            ${{ runner.temp }}/scout-*.log
           if-no-files-found: warn
 
   cargo-audit:
