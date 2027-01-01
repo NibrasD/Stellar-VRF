@@ -60,9 +60,27 @@ describe("deploymentInvocations", () => {
       Buffer.alloc(32, 9),
       [nativeToScVal(1, { type: "u32" })]
     );
-    expect(roots).toHaveLength(2);
-    const ctor = xdr.SorobanAuthorizedInvocation.fromXDR(roots[1]);
+    expect(roots).toHaveLength(3);
+    const ctor = xdr.SorobanAuthorizedInvocation.fromXDR(roots[2]);
     expect(String((ctor.function as unknown as { contractFn: { functionName: unknown } }).contractFn.functionName)).toBe("__constructor");
+  });
+
+  it("accepts the constructor nested in the create call, and nothing else there", () => {
+    const admin = Keypair.random().publicKey();
+    const args = [nativeToScVal(1, { type: "u32" })];
+    const roots = deploymentInvocations("Test SDF Network ; September 2015", admin, Buffer.alloc(32, 7), Buffer.alloc(32, 9), args);
+    const create = xdr.SorobanAuthorizedInvocation.fromXDR(roots[0]);
+    const ctor = xdr.SorobanAuthorizedInvocation.fromXDR(roots[2]);
+    const withSub = (subInvocations: xdr.SorobanAuthorizedInvocation[]) => {
+      const root = new xdr.SorobanAuthorizedInvocation({ function: create.function, subInvocations });
+      return [{ rootInvocation: root }] as unknown as xdr.SorobanAuthorizationEntry[];
+    };
+    expect(() => checkAuthEntries(withSub([ctor]), roots, "t")).not.toThrow();
+    const other = xdr.SorobanAuthorizedInvocation.fromXDR(
+      deploymentInvocations("Test SDF Network ; September 2015", admin, Buffer.alloc(32, 8), Buffer.alloc(32, 9), args)[2]
+    );
+    expect(() => checkAuthEntries(withSub([other]), roots, "t")).toThrow(/unexpected invocation/);
+    expect(() => checkAuthEntries(withSub([ctor, ctor]), roots, "t")).toThrow(/unexpected invocation/);
   });
 });
 

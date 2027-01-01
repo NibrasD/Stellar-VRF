@@ -70,7 +70,9 @@ export function contractCallInvocation(contractId, fn, args) {
 /**
  * What a contract deployment may authorize: the create call itself, or the
  * new contract's constructor with exactly these arguments (whichever the host
- * records as the root), with no sub-invocations.
+ * records as the root). The create call may also carry that same constructor
+ * call as its only sub-invocation: the host records it there for the deployer,
+ * because the constructor asks for the admin's authorization.
  */
 export function deploymentInvocations(networkPassphrase, deployer, salt, wasmHash, constructorArgs) {
   const contractIdPreimage = xdr.ContractIdPreimage.contractIdPreimageFromAddress(
@@ -80,17 +82,19 @@ export function deploymentInvocations(networkPassphrase, deployer, salt, wasmHas
     new xdr.HashIdPreimageContractId({ networkId: hash(Buffer.from(networkPassphrase)), contractIdPreimage })
   );
   const contractId = StrKey.encodeContract(hash(preimage.toXDR()));
-  const create = new xdr.SorobanAuthorizedInvocation({
-    function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeCreateContractV2HostFn(
-      new xdr.CreateContractArgsV2({
-        contractIdPreimage,
-        executable: xdr.ContractExecutable.contractExecutableWasm(wasmHash),
-        constructorArgs,
-      })
-    ),
-    subInvocations: [],
-  }).toXDR();
-  return [create, contractCallInvocation(contractId, "__constructor", constructorArgs)];
+  const construct = contractCallInvocation(contractId, "__constructor", constructorArgs);
+  const create = (subInvocations) =>
+    new xdr.SorobanAuthorizedInvocation({
+      function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeCreateContractV2HostFn(
+        new xdr.CreateContractArgsV2({
+          contractIdPreimage,
+          executable: xdr.ContractExecutable.contractExecutableWasm(wasmHash),
+          constructorArgs,
+        })
+      ),
+      subInvocations,
+    }).toXDR();
+  return [create([]), create([xdr.SorobanAuthorizedInvocation.fromXDR(construct)]), construct];
 }
 
 /** Throws unless every entry authorizes exactly one of `allowedRoots` (XDR buffers). */
