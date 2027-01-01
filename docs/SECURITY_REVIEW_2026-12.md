@@ -11,9 +11,10 @@ the code by a second AI assistant (Claude), which also wrote the fixes: the
 check is recorded under each finding, and where it disagrees with the review's
 severity both ratings are given. Tooling run on the same code: CoinFabrik
 Scout 0.3.19 (CI) and `cargo-audit`; both reported no issues above
-"enhancement" level.
+"enhancement" level. Which automated scanners were run on the project, and what
+they can and cannot show, is listed under [Automated scans](#automated-scans).
 
-All findings below were fixed in [PR #40](https://github.com/NibrasD/Stellar-VRF/pull/40)
+All findings marked "Fixed in PR #40" below were fixed in [PR #40](https://github.com/NibrasD/Stellar-VRF/pull/40)
 (merged as `69cc8e7`) and released before this report was published:
 
 - Mainnet oracle workers (primary and standby) run `69cc8e7` since 2026-12-15.
@@ -32,13 +33,13 @@ All findings below were fixed in [PR #40](https://github.com/NibrasD/Stellar-VRF
 | M-3 | Medium | Low | v2 operator scripts | Deploy/rotation scripts signed RPC-returned authorization without checking it | **Fixed** in PR #40 |
 | L-1 | Low | Info | contract | `cancel_*` entrypoints do not extend the instance TTL | Accepted (no impact; contract is immutable) |
 | L-2 | Low | Low | consumer-example | `refund_sample()` waited for the timeout even after an epoch revocation | **Fixed** in PR #40 |
-| L-3 | Low | Low | oracle-worker | Listener does not poll again until a whole batch of requests is handled | Open (planned) |
+| L-3 | Low | Low | oracle-worker | Listener does not poll again until a whole batch of requests is handled | **Fixed** in the code on 2027-01-01; not yet deployed to the Mainnet workers |
 | L-4 | Low | Info | v2 operator scripts | Small modulo bias in `randomBlsSecret()` | **Fixed** in PR #40 |
 | I-1 | Info | Not a vulnerability | oracle-worker | Direct (non-channel) `fulfill()` did not inspect auth entries | Hardened in PR #40 |
 | I-2 | Info | Info | oracle-worker | Redis client ignored an ACL username in `REDIS_URL` | **Fixed** in PR #40 |
 | I-3 | Info | Info | sdk/rust | No HTTP timeout; plaintext `http://` RPC allowed | **Fixed** in PR #40, v3.0.1 |
 | I-4 | Info | Info | Docker, CI | Dev dependencies in the runtime image; `npm ci` without `--ignore-scripts` | **Fixed** in PR #40 |
-| I-5 | Info | Info | fuzzing | Fuzz targets do not exercise V2-only paths | Open (planned) |
+| I-5 | Info | Info | fuzzing | Fuzz targets do not exercise V2-only paths | **Fixed** on 2027-01-01 (new target `fuzz_vrf_v2_paths`) |
 | I-6 | Info | Info | sdk/rust | A test failed on Windows CRLF checkouts | **Fixed** in PR #40 |
 
 No finding allows forging a VRF output, choosing between outputs, or taking
@@ -125,11 +126,23 @@ even when the request's key epoch was already revoked. It now tries
 `emergency_refund()` first. (Anyone could already call `emergency_refund()`
 directly.)
 
-### L-3 — listener head-of-line blocking (open)
+### L-3 — listener head-of-line blocking (fixed, not yet deployed)
 
-The listener waits for a whole batch of requests before polling again, so one
-slow request can delay the next batch. Worst case: requests are fulfilled late
-or refunded. Planned as a separate change.
+The listener waited for a whole batch of requests before polling again, so one
+slow request could delay the next batch. The periodic reconciliation, and the
+one at startup, blocked polling in the same way. Worst case: requests were
+fulfilled late or refunded.
+
+Fix: requests run in a background pool (`TaskPool`, `WORKER_CONCURRENCY` slots)
+shared by the event listener and reconciliation, and polling never waits for it.
+A request found by both is queued once. Queued work checks that its listener
+session is still current before it starts. Polling pauses only while
+`MAX_QUEUED_REQUESTS` (default 1000) wait for a slot, and keeps its place in the
+event stream, so no request is skipped. Tests: `oracle-worker/src/listener.test.ts`
+(they time out against the old loop) and `concurrency.test.ts`.
+
+A limit remains: if all `WORKER_CONCURRENCY` slots are held by slow requests,
+later ones are discovered but wait for a free slot.
 
 ### L-4 — bias in `randomBlsSecret()` (fixed)
 
@@ -148,9 +161,53 @@ rejection sampling.
   `https://`).
 - **I-4**: the runtime image keeps production dependencies only; the scheduled
   Mainnet workflows install with `--ignore-scripts`.
-- **I-5** (open): extend the fuzz targets to `deliver()`, revocation,
-  emergency refunds, key rotation and fee changes.
+- **I-5** (fixed): `soroban-contract/fuzz/fuzz_targets/fuzz_vrf_v2_paths.rs`
+  runs random sequences of requests, valid and invalid fulfillments,
+  `deliver()` with a callback that can fail, both refunds, key rotation, epoch
+  revocation, fee changes, admin transfers and the `cancel_*` calls, with a real
+  fee token and real proofs. A model predicts whether each call must succeed,
+  and balances, markers and governance state are compared with it after every
+  call. It runs in CI with the other targets, and in the weekly campaign.
 - **I-6**: the Rust SDK test now works on CRLF checkouts.
+
+## Automated scans
+
+These are automated tools run by the maintainer. They are **not** audits, and
+none of them replaces a review by an independent firm, which this project has
+not had.
+
+| Tool | What it does | Scope | Result |
+|---|---|---|---|
+| [Scout](https://github.com/CoinFabrik/scout-audit) (CoinFabrik) | static analysis with detectors for Soroban | contract and consumer example; CI on every contract change, and weekly | no critical, medium or minor finding; the run fails otherwise. History: [`SECURITY_REVIEW_V2.md`](SECURITY_REVIEW_V2.md) |
+| Almanax | AI code scanner | whole repository at `ac33521`, 2026-12-11 | 31 findings, none critical or high. One was on the contract, and it is a false positive (below) |
+| cargo-audit, `npm audit` | known vulnerabilities in dependencies | Rust and npm lockfiles; CI | no unexplained advisory |
+| cargo-fuzz | randomized inputs and call sequences | contract and Rust SDK; CI, and weekly | no crash or broken invariant |
+
+Almanax's contract finding said a request id could be reused once its entry's
+TTL expires. Persistent entries are archived, not deleted, and have to be
+restored before they can be accessed, so the "id already taken" check still sees
+them; the per-requester nonce that the id comes from is persistent as well. The
+other findings were about the worker, the operator scripts and the SDKs. The
+maintainer's triage accepted or dismissed most of them as not reachable or as
+development-only fallbacks, and kept a few low-severity hardening items, such as
+checking numeric settings at startup.
+
+The weekly Scout run of 2026-12-28 failed while *installing* Scout, before it
+analyzed anything: Scout's build script installs `dylint-link` without a
+lockfile, and a new release of one of its dependencies needed a newer compiler
+than the one Scout uses. The workflow now makes Cargo choose versions that the
+compiler supports.
+
+### Dependency advisory in axios (2027-01)
+
+`@stellar/stellar-sdk` 17.5.0, the latest release, pins `axios` 1.20.0, which has
+two high-severity advisories (GHSA-6746-99mh-37fc, GHSA-26pv-57r2-4g6r). The
+worker and the JS SDK's own build override it to a fixed version, and
+`npm audit` reports nothing. npm applies an override only to the project that
+declares it, so an application that installs `stellar-vrf-sdk` still gets the
+axios version that `@stellar/stellar-sdk` asks for. Until a fixed
+`@stellar/stellar-sdk` is released, such an application can add the same
+`overrides` entry to its own `package.json`.
 
 ## Areas the review found clean
 

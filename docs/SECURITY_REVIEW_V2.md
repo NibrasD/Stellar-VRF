@@ -70,6 +70,8 @@ H-1 fixed, "late" means "expired", so an attacker could have made other users'
 requests expire by sending a handful of its own (which are then refunded to it).
 
 Fix: requests are handled concurrently (`WORKER_CONCURRENCY`, default 16).
+Polling still waited for each batch to finish until 2027-01; see L-3 in
+[`SECURITY_REVIEW_2026-12.md`](SECURITY_REVIEW_2026-12.md).
 Only the on-chain submission is serialized, per signing account, because an
 account's transactions need consecutive sequence numbers. The worker also skips
 requests whose window has closed instead of paying for a doomed transaction.
