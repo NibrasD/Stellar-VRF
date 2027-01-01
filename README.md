@@ -178,7 +178,7 @@ cd sdk/rust        && cargo test
 ```
 
 CI runs all of these, clippy and rustfmt, a fuzz smoke run (10,000 runs per
-target), a dependency audit, and a check that the release WASM cannot replace
+target, 1,000 for the stateful V2 one), a dependency audit, and a check that the release WASM cannot replace
 its own code. `fulfill()` costs about 58M CPU instructions (Testnet
 simulation), with or without a callback.
 
