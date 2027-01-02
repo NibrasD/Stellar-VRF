@@ -45,6 +45,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "fuzz_vrf_v2_paths"
+path = "fuzz_targets/fuzz_vrf_v2_paths.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "fuzz_rust_sdk"
 path = "fuzz_targets/fuzz_rust_sdk.rs"
 test = false

@@ -2,19 +2,23 @@
 
 ## Status
 
-_Registry state verified against the live registries (`npm view`, crates.io API)._
+_Registry state checked on 2027-01-01 against the npm registry and the crates.io API._
 
 | SDK | Registry | Published | `latest` |
 |---|---|---|---|
-| JS — `stellar-vrf-sdk` | npm | 1.0.0, 1.0.1, **2.0.0** | **2.0.0** (2.0.1 ready for publish) |
-| Rust — `stellar-vrf-sdk` | crates.io | 1.0.0, 1.0.1, 2.0.0, **2.0.1** | **2.0.1** |
+| JS — `stellar-vrf-sdk` | npm | 1.0.0, 1.0.1, 2.0.0, 2.0.1, 3.0.0, **3.0.1** | **3.0.1** |
+| Rust — `stellar-vrf-sdk` | crates.io | 1.0.0, 1.0.1, 2.0.0, 2.0.1, 3.0.0, **3.0.1** | **3.0.1** |
 
-### Released: **2.0.0**
+**3.x is for the live V2 contract** (Mainnet `CBJT2EP7…DQNNU`). 2.x is for the old V1
+contract only. 3.0.0 was published on 2026-12-06 and 3.0.1 on 2026-12-15 (the SDK fixes of
+[`SECURITY_REVIEW_2026-12.md`](SECURITY_REVIEW_2026-12.md)).
 
-Both manifests are at **2.0.0** (`sdk/js/package.json`, `sdk/rust/Cargo.toml`). The
-release is **major** because the derivation API follows the audit round 5 contract changes.
+### Earlier release (V1 contract): 2.0.0
 
-> **Production Compatibility:** Version 2.0.0 is fully compatible with the live contracts
+The release was **major** because the derivation API followed the contract changes of the
+fifth internal review round.
+
+> **Compatibility:** version 2.0.0 works with the V1 contracts
 > (Mainnet `CAW6KECQ…UPRX`, Testnet `CAW2UEKL…P3UX`, WASM `6a261a26…`). Changes in 2.0.0:
 
 - **Breaking, both SDKs:** `deriveRandomInRange` / `derive_random_in_range` no longer take a
@@ -161,7 +165,7 @@ cargo search stellar-vrf-sdk
 cargo add stellar-vrf-sdk     # in a scratch project
 ```
 
-## 3. Release evidence — 2.0.0 (current `latest`)
+## 3. Release evidence — 2.0.0 (V1 contract)
 
 Registry data from the npm registry and the crates.io API; install checks re-run
 from empty directories on 2026-10-17 (Node v24.15.0).
@@ -182,10 +186,10 @@ from empty directories on 2026-10-17 (Node v24.15.0).
 
 For a future release, add a new table like this one instead of editing it.
  
-## 3.0 Version 3.0.0 (V2 contract) — NOT published
+## 3.0 Version 3.x (V2 contract)
 
-On `main` both SDKs are versioned **3.0.0**. They
-target the V2 contract only and are breaking against 2.x:
+Published: 3.0.0 on 2026-12-06, 3.0.1 on 2026-12-15, on both registries. 3.x
+targets the V2 contract only and is breaking against 2.x:
 
 - request ids are no longer sequential (derived from requester + nonce);
 - `VrfProof` has no `publicKey` (the key belongs to the request's epoch);
@@ -197,11 +201,8 @@ target the V2 contract only and are breaking against 2.x:
   `VrfError::Contract` (Rust), with the tables `VRF_CONTRACT_ERRORS` /
   `CONTRACT_ERRORS`.
 
-Before publishing, `scripts/set_contract.sh mainnet C…` writes the Mainnet
-contract id into both SDK READMEs.
-
-Publish 3.0.0 only after the V2 contract is live on Mainnet; 2.x stays the
-SDK for the V1 contract.
+`scripts/set_contract.sh mainnet C…` writes the Mainnet contract id into both
+SDK READMEs; run it before publishing for a new deployment.
 
 ## 3.1 Release evidence — 2.0.1
  

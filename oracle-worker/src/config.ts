@@ -136,6 +136,9 @@ export const DELIVER_INCLUSION_FEE_STROOPS = BigInt(
 /** Requests handled at once (waiting for drand / building proofs). Sends stay serialized per account. */
 export const WORKER_CONCURRENCY = envInt("WORKER_CONCURRENCY", 16, { min: 1, max: 1000 });
 
+/** The listener stops polling while this many discovered requests wait for a slot. */
+export const MAX_QUEUED_REQUESTS = envInt("MAX_QUEUED_REQUESTS", 1000, { min: 1, max: 100_000 });
+
 // ─── drand ──────────────────────────────────────────────────────────────────
 
 export const DRAND_CHAIN_HASH = optionalEnv(

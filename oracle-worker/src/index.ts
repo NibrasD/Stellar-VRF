@@ -53,7 +53,7 @@ import {
   TIMEOUT_ROUNDS,
   WORKER_CONCURRENCY,
 } from "./config.js";
-import { KeyedMutex, mapLimit } from "./concurrency.js";
+import { KeyedMutex, TaskPool } from "./concurrency.js";
 import { SourcePool } from "./channels.js";
 import { Networks } from "@stellar/stellar-sdk";
 import { generateVrfProof } from "./vrf.js";
@@ -132,6 +132,15 @@ const sendAttempts = new SendAttemptTracker(sendAttemptOptionsFromEnv());
  * wait for the next leadership change to be noticed.
  */
 const RECONCILE_INTERVAL_MS = parseInt(process.env.RECONCILE_INTERVAL_MS || "120000", 10);
+
+/**
+ * Requests being handled, whether an event or reconciliation found them: one
+ * pool, so both together stay within WORKER_CONCURRENCY. It outlives listener
+ * sessions; each task checks that its own session is still current.
+ */
+const requestPool = new TaskPool(WORKER_CONCURRENCY, (id, err) =>
+  log.error(`Failed to handle request ${id}: ${err instanceof Error ? err.message : err}`)
+);
 
 /** Serializes on-chain submissions per source account (sequence numbers). */
 const accountLocks = new KeyedMutex();
@@ -490,8 +499,10 @@ async function handleRequest(event: VrfRequestEvent): Promise<void> {
  *
  * Runs at the start of every listener session — i.e. on process start, on
  * failover, and after every listener restart — and then periodically. Safe to
- * run repeatedly: `handleRequest()` skips anything already fulfilled or in
- * flight, and the contract rejects duplicates regardless.
+ * run repeatedly: the pool and `handleRequest()` skip anything already in
+ * flight or fulfilled, and the contract rejects duplicates regardless.
+ *
+ * Returns once the open requests are queued, not once they are handled.
  */
 async function reconcile(server: rpc.Server, isCurrent: () => boolean): Promise<void> {
   // Settle fee reservations of sends whose outcome was unknown (RPC error or
@@ -516,22 +527,28 @@ async function reconcile(server: rpc.Server, isCurrent: () => boolean): Promise<
   }
   await recheckDisabledChannels(server);
   const pending = await findPendingRequests(server);
-  await mapLimit(pending, WORKER_CONCURRENCY, async (p) => {
-    if (!isCurrent()) return;
-    await handleRequest({
-      requestId: p.requestId,
-      requester: "(recovered by reconciliation)",
-      epochId: p.epochId,
-      requiredRound: p.requiredRound,
-      ledger: 0,
+  for (const p of pending) {
+    requestPool.submit(p.requestId.toString(), async () => {
+      if (!isCurrent()) return;
+      await handleRequest({
+        requestId: p.requestId,
+        requester: "(recovered by reconciliation)",
+        epochId: p.epochId,
+        requiredRound: p.requiredRound,
+        ledger: 0,
+      });
     });
-  });
+  }
 }
 
 /** One listener session: reconcile, then poll events (with periodic reconcile). */
 async function runListenerSession(isCurrent: () => boolean): Promise<void> {
   log.info(`[${getInstanceId()}] Starting listener session.`);
   const server = createServer();
+
+  // Requests an older session queued but never started: reconciliation below
+  // finds them again, for this session.
+  requestPool.dropQueued();
 
   try {
     await reconcile(server, isCurrent);
@@ -548,6 +565,7 @@ async function runListenerSession(isCurrent: () => boolean): Promise<void> {
   await startListenerLoop(server, handleRequest, isCurrent, {
     periodic: () => reconcile(server, isCurrent),
     periodicEveryMs: RECONCILE_INTERVAL_MS,
+    pool: requestPool,
   });
 }
 

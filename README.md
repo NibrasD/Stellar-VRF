@@ -65,7 +65,7 @@ change a result or the code. Details: [`docs/V2_SECURITY_MODEL.md`](docs/V2_SECU
 | Network | Contract | Status |
 |---|---|---|
 | Mainnet | [`CBJT2EP7R2TQKK7BUD7TGINBK75VJEMFPFJBQBS2KSGWS4RZMQKDQNNU`](https://stellar.expert/explorer/public/contract/CBJT2EP7R2TQKK7BUD7TGINBK75VJEMFPFJBQBS2KSGWS4RZMQKDQNNU) | Live since 2026-12-06. WASM hash `776135101f817a851ed11112b5753ad230f3285c91b176e8955dc406cf9aa9e1` (commit `af8aafc`); deployment record: [`oracle-worker/deployed.v2.mainnet.json`](oracle-worker/deployed.v2.mainnet.json) |
-| Testnet | deployed per test run; addresses and transactions are in the [security review](docs/SECURITY_REVIEW_V2.md#testnet-check-of-the-fixes) | Validated |
+| Testnet | [`CA7LXPQ5NV6MON6FDWW5QIJSAKYODTTQJYDQLWSJTK2JBWL43E4AUTHN`](https://stellar.expert/explorer/testnet/contract/CA7LXPQ5NV6MON6FDWW5QIJSAKYODTTQJYDQLWSJTK2JBWL43E4AUTHN), same WASM as Mainnet, for free trials (best effort) | Validated |
 
 The first version of the contract (V1, Mainnet
 `CAW6KECQMHRTX2GS3JVHWBMOB5JNNOHNOCE635RQS4SWJ72YF56EUPRX`) is a different,
@@ -178,8 +178,8 @@ cd sdk/rust        && cargo test
 ```
 
 CI runs all of these, clippy and rustfmt, a fuzz smoke run (10,000 runs per
-target), a dependency audit, and a check that the release WASM cannot replace
-its own code. `fulfill()` costs about 58M CPU instructions (Testnet
+target, 1,000 for the stateful V2 one), a dependency audit, and a check that
+the release WASM cannot replace its own code. `fulfill()` costs about 58M CPU instructions (Testnet
 simulation), with or without a callback.
 
 ## Running the oracle

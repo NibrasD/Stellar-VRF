@@ -1,8 +1,16 @@
 # Stellar-VRF V2 — Mainnet launch checklist
 
-Every step below was run on Testnet with the same tools (see
-`SECURITY_REVIEW_V2.md`). Nothing here has been run on Mainnet. Do the steps
-in order; do not skip a "verify" line.
+> **Status: done.** V2 has been live on Mainnet since 2026-12-06, at
+> `CBJT2EP7R2TQKK7BUD7TGINBK75VJEMFPFJBQBS2KSGWS4RZMQKDQNNU`. The values it was
+> deployed with are in
+> [`deployed.v2.mainnet.json`](../oracle-worker/deployed.v2.mainnet.json):
+> request fee 0.3 XLM, maximum fee 10 XLM, rotation timelock 4 h, admin
+> timelock 12 h, a 2-of-3 multisig admin.
+
+This is the procedure for that launch, kept for a future deployment (a new
+contract version, or an independent operator's own instance). Every step was
+first run on Testnet with the same tools (see `SECURITY_REVIEW_V2.md`). Do the
+steps in order; do not skip a "verify" line.
 
 Throughout: `cd oracle-worker`, Node ≥ 22.12, and `export NETWORK=mainnet`.
 
@@ -64,8 +72,10 @@ NETWORK=mainnet WASM_SHA256=<hash printed by CI> \
   ADMIN_PUBLIC=G… ORACLE_STELLAR_SECRET=S… ORACLE_BLS_SECRET_KEY=… node v2_deploy.mjs
 ```
 
-Defaults: fee 0.2 XLM in native XLM, **maximum fee 2 XLM**
-(`MAX_FEE_STROOPS`; the admin can later change the fee but never above this,
+Set the fee yourself with `FEE_STROOPS` and `MAX_FEE_STROOPS`. The live
+Mainnet contract was deployed with 3000000 (0.3 XLM) and 100000000 (10 XLM).
+If you leave them unset, the script uses its own lower defaults: fee 0.2 XLM in
+native XLM, **maximum fee 2 XLM** (the admin can later change the fee but never above this,
 and the maximum itself can never be changed: choose it now), round offset 4, rotation timelock 4 h
 (14 400 s), admin timelock 12 h (43 200 s; fee changes and admin transfer). The timelocks
 are measured in seconds of ledger close time, so they do not depend on how
@@ -131,8 +141,9 @@ reported as information instead of an alert (`fee` for a fee change).
 - [ ] Run the "Deploy to GitHub Pages" workflow (Actions tab → Run workflow).
       It refuses to publish without a Mainnet address. Until you run it, the
       published site stays as it was.
-- [ ] Publish `stellar-vrf-sdk` 3.0.0 to npm and crates.io (see
-      `SDK_RELEASE.md`). 2.x stays the SDK for the V1 contract.
+- [ ] Publish `stellar-vrf-sdk` to npm and crates.io (see `SDK_RELEASE.md`).
+      For this launch that was 3.0.0, since replaced by 3.0.1. 2.x stays the SDK
+      for the V1 contract.
 
 ## 7. Moving users off V1
 

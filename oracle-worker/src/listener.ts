@@ -13,8 +13,9 @@ import {
   ORACLE_PUBLIC_KEY,
   NETWORK_PASSPHRASE,
   WORKER_CONCURRENCY,
+  MAX_QUEUED_REQUESTS,
 } from "./config.js";
-import { mapLimit } from "./concurrency.js";
+import { TaskPool } from "./concurrency.js";
 import { log, sleep } from "./utils.js";
 import { recordListenerHeartbeat } from "./metrics.js";
 import type { OnChainConfig } from "./configCheck.js";
@@ -84,7 +85,8 @@ export async function initListener(server: rpc.Server): Promise<void> {
 
 /**
  * Read the contract's per-request fee (`DataKey::FeeAmount`, instance storage).
- * Immutable after construction; `2,000,000` stroops (0.2 XLM) on the live Mainnet instance.
+ * The admin can change it behind a timelock, never above `MaxFeeAmount`; each
+ * request keeps the fee it escrowed (`readRequestFee`).
  */
 export async function readFeeAmount(server: rpc.Server): Promise<bigint> {
   return (await readInstanceInteger(server, "FeeAmount")) ?? 0n;
@@ -596,11 +598,20 @@ export interface ListenerLoopOptions {
    */
   periodic?: () => Promise<void>;
   periodicEveryMs?: number;
+  /**
+   * Where requests are handled. Pass the pool shared with reconciliation so the
+   * two together stay within WORKER_CONCURRENCY. Default: a pool of its own.
+   */
+  pool?: TaskPool;
 }
 
 /**
  * Start the event polling loop. Calls the handler for each new request.
  *
+ * - Never waits for a handler or for the periodic task: both run in the
+ *   background, so a slow request cannot delay the discovery of later ones.
+ *   Polling pauses only while MAX_QUEUED_REQUESTS or more wait for a slot; the
+ *   event cursor keeps its place, so nothing is skipped.
  * - Returns normally when `isActive()` turns false (leadership lost).
  * - THROWS after `LISTENER_MAX_POLL_FAILURES` consecutive failed polls, so the
  *   caller's supervisor can restart it or step down. A loop that silently
@@ -616,9 +627,24 @@ export async function startListenerLoop(
   consecutivePollFailures = 0;
   log.info(`Polling for VRF request events every ${POLL_INTERVAL_MS}ms…`);
 
+  const pool =
+    options.pool ??
+    new TaskPool(WORKER_CONCURRENCY, (id, err) =>
+      log.error(`Failed to handle request ${id}: ${err instanceof Error ? err.message : err}`)
+    );
   let lastPeriodicAt = Date.now();
+  let periodicRunning = false;
+  let paused = false;
 
   while (!isActive || isActive()) {
+    if (pool.queued >= MAX_QUEUED_REQUESTS) {
+      if (!paused) log.warn(`${pool.queued} requests are waiting for a slot: polling pauses until some finish.`);
+      paused = true;
+      await sleep(POLL_INTERVAL_MS);
+      continue;
+    }
+    paused = false;
+
     const events = await pollRequestEvents(server);
 
     if (consecutivePollFailures >= MAX_CONSECUTIVE_POLL_FAILURES) {
@@ -627,35 +653,32 @@ export async function startListenerLoop(
       );
     }
 
-    // Handle a poll's events concurrently (bounded). The handler serializes
-    // its own on-chain sends; see concurrency.ts for why this is not a queue.
-    await mapLimit(events, WORKER_CONCURRENCY, async (event) => {
-      if (isActive && !isActive()) return;
-      try {
+    // Hand the events over and go straight back to polling. Leadership is
+    // checked again when a task starts: it may have waited for a slot.
+    for (const event of events) {
+      pool.submit(event.requestId.toString(), async () => {
+        if (isActive && !isActive()) return;
         await handler(event);
-      } catch (err) {
-        log.error(
-          `Failed to handle request ${event.requestId}: ${
-            err instanceof Error ? err.message : err
-          }`
-        );
-      }
-    });
+      });
+    }
 
     if (
       options.periodic &&
       options.periodicEveryMs !== undefined &&
+      !periodicRunning &&
       Date.now() - lastPeriodicAt >= options.periodicEveryMs &&
       (!isActive || isActive())
     ) {
       lastPeriodicAt = Date.now();
-      try {
-        await options.periodic();
-      } catch (err) {
-        log.error(
-          `Periodic listener task failed: ${err instanceof Error ? err.message : err}`
-        );
-      }
+      periodicRunning = true;
+      void options
+        .periodic()
+        .catch((err) =>
+          log.error(`Periodic listener task failed: ${err instanceof Error ? err.message : err}`)
+        )
+        .finally(() => {
+          periodicRunning = false;
+        });
     }
 
     await sleep(POLL_INTERVAL_MS);
