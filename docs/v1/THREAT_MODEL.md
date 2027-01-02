@@ -342,7 +342,7 @@ verification (~56M instructions), not storage operations.
   deletes proof/context/callback data, and all persistent entries are subject to Soroban TTL
   archival. The `fulfill` transaction and event remain the durable record.
 - **No formal audit** — the contract has been internally and manually reviewed, unit-tested
-  (`cargo test --all-targets` in CI) and fuzzed (five `cargo-fuzz` targets, a bounded
-  10,000-run smoke per change in CI), but has **not** undergone a formal third-party audit.
+  (`cargo test --all-targets` in CI) and fuzzed (six `cargo-fuzz` targets, a bounded
+  smoke run per change in CI: 10,000 inputs per target, 1,000 for the stateful V2 one), but has **not** undergone a formal third-party audit.
   `docs/AUDIT_REPORT.md` is a historical automated review, not an audit. Public material
   should describe the code as "internally reviewed and fuzzed", never as "audited".

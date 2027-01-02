@@ -58,6 +58,10 @@ jobs:
           cargo "+$SCOUT_TOOLCHAIN" build --release --locked
       - name: Run Scout on the VRF contract
         working-directory: soroban-contract
+        env:
+          # Scout also builds a small driver crate without a lockfile, with its
+          # own older rustc. Let cargo choose versions which that rustc supports.
+          CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
         run: |
           set +e
           cargo +stable scout-audit --scout-source "$RUNNER_TEMP/scout-src" --output-format md --output-path "$RUNNER_TEMP/scout-vrf-contract.md" 2>&1 | tee "$RUNNER_TEMP/scout-vrf-contract.log"
@@ -71,6 +75,10 @@ jobs:
             || { echo "::error::Scout reported findings for the VRF contract (see the report)"; exit 1; }
       - name: Run Scout on the consumer example
         working-directory: consumer-example
+        env:
+          # Scout also builds a small driver crate without a lockfile, with its
+          # own older rustc. Let cargo choose versions which that rustc supports.
+          CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
         run: |
           set +e
           cargo +stable scout-audit --scout-source "$RUNNER_TEMP/scout-src" --output-format md --output-path "$RUNNER_TEMP/scout-consumer-example.md" 2>&1 | tee "$RUNNER_TEMP/scout-consumer-example.log"

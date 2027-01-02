@@ -167,7 +167,10 @@ rejection sampling.
   revocation, fee changes, admin transfers and the `cancel_*` calls, with a real
   fee token and real proofs. A model predicts whether each call must succeed,
   and balances, markers and governance state are compared with it after every
-  call. It runs in CI with the other targets, and in the weekly campaign.
+  call. Every change runs 1,000 inputs of it in CI (the other targets run
+  10,000, but this one is much slower), and the weekly campaign runs it longer.
+  One full run of 10,000 inputs, guided by coverage, finished in CI on
+  2027-01-01 at commit `df8a192` without a failure.
 - **I-6**: the Rust SDK test now works on CRLF checkouts.
 
 ## Automated scans
@@ -181,7 +184,7 @@ not had.
 | [Scout](https://github.com/CoinFabrik/scout-audit) (CoinFabrik) | static analysis with detectors for Soroban | contract and consumer example; CI on every contract change, and weekly | no critical, medium or minor finding; the run fails otherwise. History: [`SECURITY_REVIEW_V2.md`](SECURITY_REVIEW_V2.md) |
 | Almanax | AI code scanner | whole repository at `ac33521`, 2026-12-11 | 31 findings, none critical or high. One was on the contract, and it is a false positive (below) |
 | cargo-audit, `npm audit` | known vulnerabilities in dependencies | Rust and npm lockfiles; CI | no unexplained advisory |
-| cargo-fuzz | randomized inputs and call sequences | contract and Rust SDK; CI, and weekly | no crash or broken invariant |
+| cargo-fuzz | randomized inputs and call sequences | contract and Rust SDK; CI (10,000 inputs per target, 1,000 for the stateful V2 target), and weekly | no crash or broken invariant |
 
 Almanax's contract finding said a request id could be reused once its entry's
 TTL expires. Persistent entries are archived, not deleted, and have to be
