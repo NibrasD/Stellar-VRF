@@ -5,22 +5,20 @@ Date: 2026-12-15. Code reviewed: `main` at `fadfd74`. Scope: the V2 contract
 (`oracle-worker/src/`), the operator scripts (`v2_*.mjs`), both SDKs, the web
 pages, the worker's Dockerfile and the scheduled Mainnet workflows.
 
-**This is not an independent audit by a third-party security firm.** The
-review was done by an AI model (Gemini). Each finding was then checked against
-the code by a second AI assistant (Claude), which also wrote the fixes: the
-check is recorded under each finding, and where it disagrees with the review's
-severity both ratings are given. Tooling run on the same code: CoinFabrik
-Scout 0.3.19 (CI) and `cargo-audit`; both reported no issues above
-"enhancement" level. Which automated scanners were run on the project, and what
-they can and cannot show, is listed under [Automated scans](#automated-scans).
+**This is not an independent audit.** An AI model (Gemini) did the review. A
+second AI assistant (Claude) checked each finding against the code and wrote the
+fixes. Where the two disagree on severity, both ratings are given. The automated
+scanners are separate from this review: see [Automated scans](#automated-scans).
 
-All findings marked "Fixed in PR #40" below were fixed in [PR #40](https://github.com/NibrasD/Stellar-VRF/pull/40)
-(merged as `69cc8e7`) and released before this report was published:
-
-- Mainnet oracle workers (primary and standby) run `69cc8e7` since 2026-12-15.
-- `stellar-vrf-sdk` **3.0.1** is on npm and on crates.io.
-- The deployed contract (`CBJT2EP7…DQNNU`) needed no change: it is immutable,
-  and no finding affects it beyond L-1 (no impact, see below).
+- Findings marked "PR #40" were fixed in
+  [PR #40](https://github.com/NibrasD/Stellar-VRF/pull/40) (`69cc8e7`). On
+  2026-12-15 the worker fixes were deployed to both Mainnet workers and the SDK
+  fixes were released as `stellar-vrf-sdk` **3.0.1** (npm and crates.io).
+- L-3 and I-5 were fixed in
+  [PR #45](https://github.com/NibrasD/Stellar-VRF/pull/45). Both Mainnet workers
+  run that version (`fc6eb82`) since 2027-01-02.
+- The deployed contract (`CBJT2EP7…DQNNU`) is immutable and needed no change.
+  The only finding in it is L-1, which has no impact.
 
 ## Summary
 
@@ -33,13 +31,13 @@ All findings marked "Fixed in PR #40" below were fixed in [PR #40](https://githu
 | M-3 | Medium | Low | v2 operator scripts | Deploy/rotation scripts signed RPC-returned authorization without checking it | **Fixed** in PR #40 |
 | L-1 | Low | Info | contract | `cancel_*` entrypoints do not extend the instance TTL | Accepted (no impact; contract is immutable) |
 | L-2 | Low | Low | consumer-example | `refund_sample()` waited for the timeout even after an epoch revocation | **Fixed** in PR #40 |
-| L-3 | Low | Low | oracle-worker | Listener does not poll again until a whole batch of requests is handled | **Fixed** in the code on 2027-01-01; not yet deployed to the Mainnet workers |
+| L-3 | Low | Low | oracle-worker | Listener does not poll again until a whole batch of requests is handled | **Fixed** in PR #45, deployed 2027-01-02 |
 | L-4 | Low | Info | v2 operator scripts | Small modulo bias in `randomBlsSecret()` | **Fixed** in PR #40 |
 | I-1 | Info | Not a vulnerability | oracle-worker | Direct (non-channel) `fulfill()` did not inspect auth entries | Hardened in PR #40 |
 | I-2 | Info | Info | oracle-worker | Redis client ignored an ACL username in `REDIS_URL` | **Fixed** in PR #40 |
 | I-3 | Info | Info | sdk/rust | No HTTP timeout; plaintext `http://` RPC allowed | **Fixed** in PR #40, v3.0.1 |
 | I-4 | Info | Info | Docker, CI | Dev dependencies in the runtime image; `npm ci` without `--ignore-scripts` | **Fixed** in PR #40 |
-| I-5 | Info | Info | fuzzing | Fuzz targets do not exercise V2-only paths | **Fixed** on 2027-01-01 (new target `fuzz_vrf_v2_paths`) |
+| I-5 | Info | Info | fuzzing | Fuzz targets do not exercise V2-only paths | **Fixed** in PR #45 (new target `fuzz_vrf_v2_paths`) |
 | I-6 | Info | Info | sdk/rust | A test failed on Windows CRLF checkouts | **Fixed** in PR #40 |
 
 No finding allows forging a VRF output, choosing between outputs, or taking
@@ -126,7 +124,7 @@ even when the request's key epoch was already revoked. It now tries
 `emergency_refund()` first. (Anyone could already call `emergency_refund()`
 directly.)
 
-### L-3 — listener head-of-line blocking (fixed, not yet deployed)
+### L-3 — listener head-of-line blocking (fixed)
 
 The listener waited for a whole batch of requests before polling again, so one
 slow request could delay the next batch. The periodic reconciliation, and the
@@ -175,42 +173,44 @@ rejection sampling.
 
 ## Automated scans
 
-These are automated tools run by the maintainer. They are **not** audits, and
-none of them replaces a review by an independent firm, which this project has
-not had.
+The maintainer ran these tools. They are not part of the AI-assisted review
+above, and they are not audits. The project has had no review by an independent
+firm.
 
-| Tool | What it does | Scope | Result |
+| Tool | Kind | Scope and date | Result |
 |---|---|---|---|
-| [Scout](https://github.com/CoinFabrik/scout-audit) (CoinFabrik) | static analysis with detectors for Soroban | contract and consumer example; CI on every contract change, and weekly | no critical, medium or minor finding; the run fails otherwise. History: [`SECURITY_REVIEW_V2.md`](SECURITY_REVIEW_V2.md) |
-| Almanax | AI code scanner | whole repository at `ac33521`, 2026-12-11 | 31 findings, none critical or high. One was on the contract, and it is a false positive (below) |
-| cargo-audit, `npm audit` | known vulnerabilities in dependencies | Rust and npm lockfiles; CI | no unexplained advisory |
-| cargo-fuzz | randomized inputs and call sequences | contract and Rust SDK; CI (10,000 inputs per target, 1,000 for the stateful V2 target), and weekly | no crash or broken invariant |
+| [Scout](https://github.com/CoinFabrik/scout-audit) 0.3.19 (CoinFabrik) | rule-based static analysis for Soroban | contract and consumer example. Latest: 2027-01-02, commit `8eaca5b` ([run](https://github.com/NibrasD/Stellar-VRF/actions/runs/53278885802)) | 0 critical, 0 medium, 0 minor, 1 enhancement in each |
+| Almanax | commercial scanner that uses AI | whole repository. 2026-12-11, commit `ac33521` | 31 findings, none critical or high; 1 on the contract, a false positive |
+| cargo-audit, `npm audit` | known vulnerabilities in dependencies | Rust and npm lockfiles, in CI | no unexplained advisory |
+| cargo-fuzz | random inputs and call sequences | contract and Rust SDK, in CI and weekly | no crash or broken invariant |
 
-Almanax's contract finding said a request id could be reused once its entry's
-TTL expires. Persistent entries are archived, not deleted, and have to be
-restored before they can be accessed, so the "id already taken" check still sees
-them; the per-requester nonce that the id comes from is persistent as well. The
-other findings were about the worker, the operator scripts and the SDKs. The
-maintainer's triage accepted or dismissed most of them as not reachable or as
-development-only fallbacks, and kept a few low-severity hardening items, such as
-checking numeric settings at startup.
+**Scout** runs on every pull request that changes the contracts, and weekly. Any
+critical, medium or minor finding fails the run. The one enhancement asks for the
+newest `soroban-sdk`; the version is pinned on purpose. The first run had 17
+findings on the contract: see [`SECURITY_REVIEW_V2.md`](SECURITY_REVIEW_V2.md).
 
-The weekly Scout run of 2026-12-28 failed while *installing* Scout, before it
-analyzed anything: Scout's build script installs `dylint-link` without a
-lockfile, and a new release of one of its dependencies needed a newer compiler
-than the one Scout uses. The workflow now installs a fixed `dylint-link` version
-with its own lockfile.
+**Almanax** was run once and is not part of CI.
+
+- *Contract finding:* it said a request id could be reused after its entry's TTL
+  expires. Persistent entries are archived, not deleted, and must be restored
+  before access, so the "id already taken" check still sees them. The
+  per-requester nonce behind the id is persistent too.
+- *Fixed on 2026-12-11:* range arithmetic in the Rust SDK, length checks on proof
+  fields in the JS SDK, drand rounds too far ahead, a size limit on drand
+  responses, and startup validation of most numeric settings. Some health and
+  reconciliation settings are still not validated.
+- *Accepted:* Redis has no TLS between the two Mainnet servers. It is reachable
+  only over their private network and needs a password.
+- *Dismissed:* the rest, as not reachable or only in development fallbacks.
 
 ### Dependency advisory in axios (2027-01)
 
-`@stellar/stellar-sdk` 17.5.0, the latest release, pins `axios` 1.20.0, which has
-two high-severity advisories (GHSA-6746-99mh-37fc, GHSA-26pv-57r2-4g6r). The
-worker and the JS SDK's own build override it to a fixed version, and
-`npm audit` reports nothing. npm applies an override only to the project that
-declares it, so an application that installs `stellar-vrf-sdk` still gets the
-axios version that `@stellar/stellar-sdk` asks for. Until a fixed
-`@stellar/stellar-sdk` is released, such an application can add the same
-`overrides` entry to its own `package.json`.
+`@stellar/stellar-sdk` 17.5.0 pins `axios` 1.20.0, which has two high-severity
+advisories (GHSA-6746-99mh-37fc, GHSA-26pv-57r2-4g6r). The worker and the JS SDK's
+own build override it with a fixed version. npm applies an override only to the
+project that declares it, so an application that installs `stellar-vrf-sdk` still
+gets the affected version until `@stellar/stellar-sdk` releases a fix. Until then,
+add the same `overrides` entry to your own `package.json`.
 
 ## Areas the review found clean
 

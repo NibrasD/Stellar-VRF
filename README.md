@@ -12,8 +12,9 @@ is refunded.
 > **Status.** This is version 2 of the contract. It is **live on Stellar
 > Mainnet** since 2026-12-06 (`CBJT2EP7R2TQKK7BUD7TGINBK75VJEMFPFJBQBS2KSGWS4RZMQKDQNNU`) after validation on Testnet;
 > see [Deployments](#deployments).
-> It has an internal [security review](docs/SECURITY_REVIEW_V2.md), not an
-> independent audit.
+> Its security reviews ([before](docs/SECURITY_REVIEW_V2.md) and
+> [after](docs/SECURITY_REVIEW_2026-12.md) launch) are internal and AI-assisted.
+> It has had no independent audit.
 
 ## How it works
 
@@ -171,7 +172,7 @@ docs/               security model, security review, launch checklist, operation
 ## Building and testing
 
 ```bash
-cd soroban-contract && cargo test          # 88 contract tests, real drand fixtures
+cd soroban-contract && cargo test          # contract tests, real drand fixtures
 cd oracle-worker   && npm ci && npm test   # worker tests
 cd sdk/js          && npm ci && npm test   # SDK vectors and error table
 cd sdk/rust        && cargo test
@@ -202,8 +203,8 @@ standby is in [`docs/HA_DEPLOYMENT.md`](docs/HA_DEPLOYMENT.md).
 | Document | |
 |---|---|
 | [`docs/V2_SECURITY_MODEL.md`](docs/V2_SECURITY_MODEL.md) | trust model, roles, fee, errors, rules for consumers, key rotation |
-| [`docs/SECURITY_REVIEW_V2.md`](docs/SECURITY_REVIEW_V2.md) | internal review: findings, fixes, Testnet evidence |
-| [`docs/SECURITY_REVIEW_2026-12.md`](docs/SECURITY_REVIEW_2026-12.md) | AI-assisted adversarial review (2026-12), checked and fixed in 3.0.1 |
+| [`docs/SECURITY_REVIEW_V2.md`](docs/SECURITY_REVIEW_V2.md) | internal AI-assisted review before launch: findings, fixes, Testnet evidence |
+| [`docs/SECURITY_REVIEW_2026-12.md`](docs/SECURITY_REVIEW_2026-12.md) | AI-assisted review after launch, and the automated scans (Scout, Almanax, cargo-audit, fuzzing) |
 | [`docs/MAINNET_LAUNCH.md`](docs/MAINNET_LAUNCH.md) | launch checklist and incident quick reference |
 | [`docs/CONSUMER_AUTHORIZATION.md`](docs/CONSUMER_AUTHORIZATION.md) | what a consumer contract must do |
 | [`docs/HA_DEPLOYMENT.md`](docs/HA_DEPLOYMENT.md) | primary + standby workers |

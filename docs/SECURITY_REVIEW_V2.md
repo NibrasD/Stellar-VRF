@@ -4,13 +4,14 @@ Date: 2026-11-13. Scope: `soroban-contract/` (V2), `oracle-worker/`, the SDKs'
 on-chain interface, `consumer-example/`, and the `v2_*.mjs` operator tools, at
 the head of `v2/security-epochs`.
 
-**This is not an independent audit.** It was carried out by the same AI
-assistant (Claude) that wrote a large part of the V2 changes, so it cannot give
-the assurance of a third-party review. It was done adversarially: every
-function was read asking "who can call this, when, and what do they gain", and
-each finding below is backed by a test or by a quoted line of the Soroban host
-source. Not covered: the web pages, the HA/Redis infrastructure configuration,
-operational key management, and formal verification.
+**This is not an independent audit.** The reviewer was the AI assistant (Claude)
+that wrote a large part of the V2 changes. Each finding is backed by a test or by
+a quoted line of the Soroban host source. Not covered: the web pages, the HA/Redis
+infrastructure, operational key management and formal verification.
+
+The contract went live on Mainnet on 2026-12-06 from the last build below (WASM
+`776135101f…aa9e1`). Later findings and scans are in
+[`SECURITY_REVIEW_2026-12.md`](SECURITY_REVIEW_2026-12.md).
 
 ## Summary
 
@@ -70,9 +71,8 @@ H-1 fixed, "late" means "expired", so an attacker could have made other users'
 requests expire by sending a handful of its own (which are then refunded to it).
 
 Fix: requests are handled concurrently (`WORKER_CONCURRENCY`, default 16).
-Polling still waited for each batch to finish until 2027-01; see L-3 in
-[`SECURITY_REVIEW_2026-12.md`](SECURITY_REVIEW_2026-12.md).
-Only the on-chain submission is serialized, per signing account, because an
+Polling still waited for each batch until 2027-01-02: see L-3 in
+[`SECURITY_REVIEW_2026-12.md`](SECURITY_REVIEW_2026-12.md). Only the on-chain submission is serialized, per signing account, because an
 account's transactions need consecutive sequence numbers. The worker also skips
 requests whose window has closed instead of paying for a doomed transaction.
 
@@ -282,12 +282,12 @@ pairing check verifies curve and subgroup membership of every input. So the
 bytes of `gamma` and of the drand signature are unique, and `beta` and `alpha`,
 which hash those bytes, cannot be varied by re-encoding a point.
 
-Automated tools, run in CI by `security-scan.yml` on every change to the
-contracts, weekly, and on demand:
+Automated tools, run in CI by `security-scan.yml` on every pull request that
+changes the contracts, and weekly:
 
-**Scout** (CoinFabrik's open-source static analyzer with detectors written for
-Soroban), version 0.3.17. First run on the VRF contract: 17 findings, all
-resolved, so the run now fails on any finding.
+**Scout** (CoinFabrik's open-source, rule-based static analyzer for Soroban). The
+first run on the VRF contract, with version 0.3.17, had 17 findings. All were
+resolved.
 
 | Detector | Count | What it was | Resolution |
 |---|---|---|---|
@@ -300,18 +300,9 @@ Consumer example: 2 integer-overflow findings (rewritten the same way) and 2
 contracts now report zero critical, medium and minor findings, and the run
 fails if that changes.
 
-One "enhancement" remains and is not enforced: *use the latest version of
-Soroban* (soroban-sdk 30.0.0 is published; the contracts pin 26.1.0). The pin
-is deliberate. A contract built with SDK 26 runs on any network at protocol
-26 or later, and everything in this review (tests, fuzzing, the host source
-that was read, every Testnet run, on a protocol-30 network) was done with that
-build. Moving to a new major SDK would restart that work and would tie the
-WASM to the newest protocol; it is a decision for a later version, not a
-defect of this one.
-
-Scout itself could not be built at first: its dependency dylint clones
-`rust-lang/rust-clippy` and checks out a branch `master`, which was renamed
-to `main`. The workflow gives it a local mirror with that branch name.
+One "enhancement" remains and is not enforced: use the latest `soroban-sdk`. The
+contracts pin 26.1.0 on purpose. A contract built with it runs on protocol 26 or
+later, and every test, fuzz run and Testnet run here used that build.
 
 **cargo-audit** (RustSec advisory database):
 
@@ -325,11 +316,9 @@ to `main`. The workflow gives it a local mirror with that branch name.
   ignore entries in `.cargo/audit.toml`. No compatible fixed version exists.
 - Informational notices (unmaintained `paste`, `chrono`; `heapless` 0.8 data
   structures that `stellar-strkey` does not use): no action.
-- What these do not replace: a review by people who did not write the code.
-  The Stellar Development Foundation's Soroban Audit Bank funds audits by
-  professional firms for projects with a Stellar Community Fund award (a 5%
-  co-payment, refundable); that is the realistic route to an independent
-  audit for this project.
+
+These tools do not replace a review by people who did not write the code. None has
+been done.
 
 ### Informational
 
@@ -533,8 +522,8 @@ Fee change executed on this deployment after its 12 h timelock (2026-12-02):
 
 Build with time-based timelocks (L-4), same 2-of-3 multisig admin
 (`CA47FNOSB545LEF4LCP43XCETHVNH5EZF47HLAYWXYI5JKWDJLKFHJVD`, WASM
-`e8078063…dc0a22`, 2026-12-05, protocol-30 Testnet). This is the build
-intended for Mainnet.
+`e8078063…dc0a22`, 2026-12-05, protocol-30 Testnet). Mainnet
+runs the later reproducible build (B-1, below).
 
 | Check | Result |
 |---|---|
@@ -591,7 +580,3 @@ tool refuses on Mainnet a WASM whose hash is not the `WASM_SHA256` it is given.
 | Deploy tool on Mainnet without `WASM_SHA256`; on Testnet with a wrong one | refused before any transaction |
 | Testnet deploy of the reproducible build (two signers) | `CDW6QAFBQTHHEG2JIEYMZIRTQA6BEFCSO5X5ICV3VN4MSBGCWUIRYIUI`, upload `854593650dd189fc154a6940dd62a5e4159ba00a6069132a4c525a4bc7a2db1c` |
 | Request on it | `720703781338122695` fulfilled after 19.2 s: `196dfa8c44d97017b45c2018182e21f711f5efafe922d51d43c2ed2c332d7a84`; no error in the worker log |
-
-## What would still be worth an outside look
-
-An independent review of the same code.
