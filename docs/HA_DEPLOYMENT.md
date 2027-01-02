@@ -2,8 +2,7 @@
 
 ## Architecture Overview
 
-Production (Mainnet) topology — **primary and standby on separate hosts**,
-coordinating through a shared Redis lease:
+Two workers on **separate hosts** coordinate through a shared Redis lease:
 
 ```
           ┌───────────────────────────────────────────────┐
@@ -15,7 +14,7 @@ coordinating through a shared Redis lease:
           │                                        │
   ┌───────▼─────────── HOST A ──┐        ┌─────────▼──────── HOST B ──┐
   │   oracle-primary  (LEADER)  │        │   oracle-standby (STANDBY) │
-  │   :8080                     │        │   :8081                    │
+  │   :8080                     │        │   :8080                    │
   │ ✓ Holds Redis lease         │        │ ✗ Lease held by A          │
   │ ✓ Submits fulfill() TXs     │        │ ✗ No TX submission         │
   │ ✓ Renews lease every 10s    │        │ ✓ Attempts acquire every 5s│
@@ -28,6 +27,13 @@ coordinating through a shared Redis lease:
                            │   VRF Contract      │
                            └─────────────────────┘
 ```
+
+> **Current Mainnet setup and its limit.** Redis runs on the primary's host, not on
+> a third machine, and the standby reaches it over a private network
+> (`REDIS_ALLOW_PLAINTEXT=true`). If a worker process stops, the other takes over.
+> If the primary's **whole host** is lost, Redis is lost with it: the standby cannot
+> take the lease, and requests are not answered until Redis is back. Each becomes
+> refundable after 5 minutes. A Redis outside both hosts removes this limit.
 
 Two backends are selected automatically at runtime:
 
@@ -59,8 +65,8 @@ filesystems don't — another reason it is a development fallback only.
    - **Every Redis command has a deadline** (default `min(5s, TTL/3)`). A hung Redis connection can't hold up a renewal forever. On timeout the socket is destroyed, because RESP replies are matched to commands by order, so a late reply can't be trusted. The client reconnects on the next command.
    - **Commands are serialised** (single-flight queue), so concurrent callers never interleave on one socket.
    - **Local lease deadline.** `isLeader()` doesn't rely on the *last renewal result*. After each successful acquire/renew the node records `leaseValidUntil = sentAt + TTL − LEADER_LEASE_SAFETY_MS`. `sentAt` is when the command was **sent**, not when it returned. When that deadline passes, `isLeader()` returns `false` immediately, even if the renewal call is still hanging. Redis can only expire the key *after* this local deadline, so a node never thinks it is leader while a standby could already hold the lease.
-6. **Pre-submit leadership re-check**: leadership is re-verified **immediately before spending money**, not just when a request is picked up. Processing a request involves a long wait (a future drand round is tens of seconds away), during which a paused, partitioned or GC-stalled leader can legitimately lose its lease to the standby. `handleRequest()` therefore checks `isLeader()` (a) on entry, (b) after proof generation and immediately before `submitFulfillment()`, and (c) inside the retry callback, since each retry adds more delay. A node that lost the lease mid-flight discards the work instead of submitting.
-7. **Defense-in-depth**: Even in a rare split, the on-chain contract rejects duplicate `fulfill()` (idempotency + re-entrancy guard), so double *fulfillment* is impossible. A duplicate *submission attempt* is still possible,
+6. **Pre-submit leadership re-check**: leadership is re-verified **immediately before spending money**, not just when a request is picked up. Processing a request involves a long wait (for a drand round 9–12 s away), during which a paused, partitioned or GC-stalled leader can legitimately lose its lease to the standby. `handleRequest()` therefore checks `isLeader()` (a) on entry, (b) after proof generation and immediately before `submitFulfillment()`, and (c) inside the retry callback, since each retry adds more delay. A node that lost the lease mid-flight discards the work instead of submitting.
+7. **Defense-in-depth**: Even in a rare split, the on-chain contract rejects duplicate `fulfill()` (a request is fulfilled once), so double *fulfillment* is impossible. A duplicate *submission attempt* is still possible,
    and it costs a wasted fee (see below).
 
 ### What this guarantees — and what it does not
@@ -80,8 +86,8 @@ To be precise about the strength of the claim (see also
   "fencing" in the strict distributed-systems sense. The residual risk if a process
   freezes between the final `isLeader()` check and the RPC call is a *duplicate
   submission attempt* (rejected on-chain, wasted fee) — never a corrupted result.
-- ⚠️ **Not a liveness guarantee.** HA removes the single-host point of failure. It does
-  not guarantee that every request gets fulfilled: both hosts, Redis, the RPC or drand
+- ⚠️ **Not a liveness guarantee.** With Redis outside both hosts, HA removes the single-host
+  point of failure. It does not guarantee that every request gets fulfilled: both hosts, Redis, the RPC or drand
   can be unavailable, and the fee guard and per-request send cap deliberately stop
   serving some requests. The fallback for requesters is `timeout_refund()`.
 
@@ -93,8 +99,6 @@ Holding the lease isn't enough. The leader must also be *processing requests*. A
 2. **Crash recovery.** If the loop throws, for example after `LISTENER_MAX_POLL_FAILURES` consecutive failed RPC polls, the supervisor restarts it with exponential backoff (`LISTENER_RESTART_BASE_MS` → `LISTENER_RESTART_MAX_MS`). It doesn't restart if leadership was lost during the backoff.
 3. **Demotion on repeated failure.** After `LISTENER_MAX_RESTARTS` crashes within `LISTENER_RESTART_WINDOW_MS`, the node calls `relinquishLeadership()`. This releases the Redis lease (fenced `del`) and enters a cooldown (`LEADER_RELINQUISH_COOLDOWN_MS`, default 2×TTL) during which it won't re-acquire, so the **standby takes over** instead of the broken node taking the lease back. An unexpected error inside the supervisor itself also triggers a relinquish.
 4. **Reconciliation.** Event polling alone can miss requests: events that fell out of the RPC retention window during downtime, a crash between seeing an event and fulfilling it, or a failover. Reconciliation catches these. It runs **when each listener session starts** and **every `RECONCILE_INTERVAL_MS`** (default 120s) while leader. In V2 it lists the `request` events of the last `RECONCILE_LOOKBACK_LEDGERS` ledgers (request ids are not sequential, and a request is only fulfillable for 5 minutes), then batch-reads `Fulfilled` / `Refunded` for those ids (≤200 ledger keys per `getLedgerEntries` call). Every id that is neither fulfilled nor refunded is handed to the normal fulfillment path. The on-chain `Fulfilled` flag makes this idempotent.
-
-   > Each pass also checks **one more window of older IDs**, with a cursor that walks down to ID 1 and then wraps. The newest `RECONCILE_MAX_SCAN` IDs are checked every pass, and every older ID at least once every `ceil(older IDs / RECONCILE_MAX_SCAN)` passes, so no pending request stays undiscovered after a long outage, whatever the request volume. The cursor is in memory; after a restart it starts from the top again, which only re-checks IDs.
 
 **Pre-submit gate inside retries.** `submitFulfillment()` takes a `canSubmit` callback (wired to `isLeader()`) and checks it before **every** internal attempt, including simulate/send retries, and again right before signing — after the async fee-reservation call (`beforeSend`), whose reservation is released if the check fails. A node that loses the lease mid-retry throws `FulfillAbortedError`, and the outer retry wrapper does not retry that error.
 
@@ -113,9 +117,10 @@ Holding the lease isn't enough. The leader must also be *processing requests*. A
 
 ## Single-Host Demo
 
-`docker-compose.ha.yml` bundles Redis + primary + standby on one machine:
+`oracle-worker/docker-compose.ha.yml` bundles Redis + primary + standby on one machine:
 
 ```bash
+cd oracle-worker
 docker compose -f docker-compose.ha.yml up -d
 ```
 
@@ -138,7 +143,7 @@ REDIS_URL=rediss://:password@redis.internal:6380    # same Redis
 HEALTH_PORT=8080
 
 # 4. Start the worker on each host:
-npm install && npm run build && node dist/index.js
+npm ci && npm run build && node dist/index.js
 ```
 
 Whichever node acquires the Redis lease becomes the sole leader/submitter; the
@@ -149,16 +154,11 @@ dependency is required** (works with `rediss://` for TLS too).
 ## Monitoring HA State
 
 ```bash
-# Both instances
-watch -n 5 'curl -s http://localhost:8080/status | jq .role; \
-            curl -s http://localhost:8081/status | jq .role'
+# On each host
+curl -s http://localhost:8080/status | jq .role
 ```
 
-Expected output:
-```
-"leader"
-"standby"
-```
+One host prints `"leader"` and the other `"standby"`.
 
 ## Environment Variables
 
@@ -177,7 +177,7 @@ Expected output:
 | `LISTENER_MAX_RESTARTS` | `5` | Crashes within the window before leadership is relinquished |
 | `LISTENER_RESTART_WINDOW_MS` | `600000` | Sliding window for counting listener crashes |
 | `LISTENER_RESTART_BASE_MS` / `LISTENER_RESTART_MAX_MS` | `2000` / `60000` | Restart backoff (exponential, capped) |
-| `RECONCILE_MAX_SCAN` | `1000` | Newest request IDs re-checked per reconciliation |
+| `RECONCILE_LOOKBACK_LEDGERS` | `600` | Ledgers of `request` events re-checked per reconciliation (about 50 minutes) |
 | `RECONCILE_INTERVAL_MS` | `120000` | Periodic reconciliation interval while leader |
 | `HEALTH_LISTENER_STALE_MS` | `120000` | Leader is degraded if the listener made no progress for this long |
 | `HEALTH_LISTENER_GRACE_MS` | `60000` | Grace period after a listener session starts |

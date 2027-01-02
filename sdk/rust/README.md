@@ -62,12 +62,6 @@ the official `@stellar/stellar-sdk` encoder, against the contract's real event X
 and against live Mainnet `getEvents` output. Event values are decoded strictly:
 an unexpected shape is an error, never a silent default.
 
-> **Upgrade note:** releases before this fix used wrong `ScVal` discriminants
-> (e.g. `Symbol = 10`, which is `I128`). As a result, `get_request_events` /
-> `get_fulfill_events` never returned events, and the simulation envelope was
-> rejected by the RPC ("Could not unmarshal transaction"). Upgrade if you
-> depend on either.
-
 **To submit transactions**, use the
 [JavaScript SDK](https://www.npmjs.com/package/stellar-vrf-sdk) or the
 [Stellar CLI](https://developers.stellar.org/docs/tools/developer-tools/cli/stellar-cli),
@@ -86,13 +80,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         secret_key: String::new(), // unused: this client is read-only
     });
 
-    // Check whether a request has been fulfilled
-    let fulfilled = client.is_fulfilled(1).await?;
+    // The id returned by request(); ids are not sequential.
+    let id: u64 = 3260365770147254588;
+    let fulfilled = client.is_fulfilled(id).await?;
     println!("fulfilled: {fulfilled}");
 
-    // Derive a number in the inclusive range [1, 100].
-    // Exactly uniform in [1, 100]. SDK 2.x: no derivation-time context (it allowed grinding).
-    let roll = client.derive_random_in_range(1, 1, 100).await?;
+    // Exactly uniform in the inclusive range [1, 100]; fails if not fulfilled.
+    let roll = client.derive_random_in_range(id, 1, 100).await?;
     println!("roll: {roll}");
 
     Ok(())
@@ -108,7 +102,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ```rust
 // Polls every 3s until fulfilled; returns VrfError::Timeout after timeout_secs.
-client.wait_for_fulfillment(1, 120).await?;
+client.wait_for_fulfillment(id, 330).await?;
 ```
 
 ### Reading oracle activity
@@ -189,7 +183,7 @@ https://api.drand.sh/52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c8
   only be refunded (`timeout_refund()`). Never request again for the same event after
   a refund: whoever withheld the first result would get a second roll.
 - [Security model](https://github.com/NibrasD/Stellar-VRF/blob/main/docs/V2_SECURITY_MODEL.md) and the internal
-  [security review](https://github.com/NibrasD/Stellar-VRF/blob/main/docs/SECURITY_REVIEW_V2.md) (not an independent audit).
+  AI-assisted [security review](https://github.com/NibrasD/Stellar-VRF/blob/main/docs/SECURITY_REVIEW_2026-12.md) (not an independent audit).
 
 ## Related
 

@@ -73,8 +73,8 @@ operators).
    the active epoch and to drand round `current + round_offset` (offset ≥ 4,
    so the beacon appears 9–12 s after the ledger closes).
 2. `fulfill(id, proof)` — operator of the request's epoch; verifies the drand
-   signature (fixed key), alpha (`request_id ‖ context ‖ round ‖ sha256(sig) ‖
-   epoch_id`), the BLS-VRF pairing against the epoch key, and beta. Pays the fee
+   signature (fixed key), alpha (`domain tag ‖ contract ‖ request_id ‖ context ‖
+   round ‖ sha256(sig) ‖ epoch_id`, hashed), the BLS-VRF pairing against the epoch key, and beta. Pays the fee
    to that epoch's operator. Runs no consumer code; its cost is fixed
    (58.28M CPU instructions simulated on Testnet, with or without a callback).
 3. `deliver(id)` — anyone; calls `on_vrf(id, beta, alpha)` on the requester.
@@ -175,10 +175,12 @@ pending request must always find its keys). The active epoch entry is extended
 on every request and fulfillment, and `ttl_extend.mjs` keeps it alive together
 with the instance and code entries when there is no traffic.
 
-## Security review
+## Security reviews
 
-Findings, fixes and verified properties: [`SECURITY_REVIEW_V2.md`](SECURITY_REVIEW_V2.md)
-(internal review, not an independent audit).
+Both are internal and AI-assisted, not independent audits:
+[`SECURITY_REVIEW_V2.md`](SECURITY_REVIEW_V2.md) (before launch) and
+[`SECURITY_REVIEW_2026-12.md`](SECURITY_REVIEW_2026-12.md) (after launch, with the
+results of the automated scanners).
 
 ## Evidence
 

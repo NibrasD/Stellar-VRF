@@ -83,8 +83,8 @@ const context = new TextEncoder().encode("my-game-round-42");
 const requestId = await client.request(context);
 console.log("Request ID:", requestId);
 
-// Wait for fulfillment (typically 10–30 seconds)
-const proof = await client.waitForFulfillment(requestId, 120_000);
+// Wait for fulfillment (typically 10–30 seconds; refundable after 5 minutes)
+const proof = await client.waitForFulfillment(requestId, 330_000);
 console.log("Random output:", Buffer.from(proof.betaOutput).toString("hex"));
 
 // Derive a number in range [1, 100]
@@ -258,7 +258,7 @@ the first result would get a second roll. Cancel or void the event instead.
 - The output is public from `fulfill()` on. Freeze everything the outcome depends on
   **before** you request.
 - See the [security model](https://github.com/NibrasD/Stellar-VRF/blob/main/docs/V2_SECURITY_MODEL.md)
-  and the internal [security review](https://github.com/NibrasD/Stellar-VRF/blob/main/docs/SECURITY_REVIEW_V2.md)
+  and the internal, AI-assisted [security review](https://github.com/NibrasD/Stellar-VRF/blob/main/docs/SECURITY_REVIEW_2026-12.md)
   (not an independent audit).
 
 ## Links

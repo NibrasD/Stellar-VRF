@@ -5,7 +5,8 @@
 > deployed with are in
 > [`deployed.v2.mainnet.json`](../oracle-worker/deployed.v2.mainnet.json):
 > request fee 0.3 XLM, maximum fee 10 XLM, rotation timelock 4 h, admin
-> timelock 12 h, a 2-of-3 multisig admin.
+> timelock 12 h, a 2-of-3 multisig admin. The Mainnet workers use no channel
+> accounts, so they fulfill about one request per ledger.
 
 This is the procedure for that launch, kept for a future deployment (a new
 contract version, or an independent operator's own instance). Every step was
@@ -91,8 +92,8 @@ cannot be changed later.
 ## 4. Worker
 
 - [ ] `.env`: `CONTRACT_ADDRESS`, `ORACLE_STELLAR_SECRET`,
-      `ORACLE_BLS_SECRET_KEY`, Mainnet RPC and passphrase, `REDIS_URL` (TLS)
-      for HA. Leave `ORACLE_PREVIOUS_*` unset.
+      `ORACLE_BLS_SECRET_KEY`, Mainnet RPC and passphrase, `REDIS_URL`
+      for HA (TLS, and not on a worker's own host: see `HA_DEPLOYMENT.md`). Leave `ORACLE_PREVIOUS_*` unset.
 - [ ] Start it. Verify the log line `Chain config check: … a key set serves
       the active epoch.` If it refuses to start, fix the configuration; do not
       set `SKIP_CHAIN_CONFIG_CHECK` (refused on Mainnet anyway).
